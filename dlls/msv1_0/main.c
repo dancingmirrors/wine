@@ -40,9 +40,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(ntlm);
 
-static ULONG ntlm_package_id;
-static LSA_DISPATCH_TABLE lsa_dispatch;
-
 static NTSTATUS ntlm_check_version(void)
 {
     return WINE_UNIX_CALL( unix_check_version, NULL );
@@ -123,9 +120,6 @@ static NTSTATUS NTAPI ntlm_LsaApInitializePackage( ULONG package_id, LSA_DISPATC
     ptr = (char *)(str + 1);
     memcpy( ptr, "NTLM", sizeof("NTLM") );
     RtlInitString( str, ptr );
-
-    ntlm_package_id = package_id;
-    lsa_dispatch = *dispatch;
 
     *package_name = str;
     return STATUS_SUCCESS;
