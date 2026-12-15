@@ -2368,6 +2368,25 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
 }
 
 
+/* Check whether a SIGTRAP was sent for an int3 instruction. The kernel sends those with
+ * SI_KERNEL, single-step and hardware breakpoint traps have their own codes. The trap number
+ * in the signal context cannot tell: in a process that maps a file with uprobes, like the
+ * host libc under an eBPF monitor, the kernel first takes every int3 for a possible uprobe
+ * and then sends the SIGTRAP without setting the trap number, which is left at that of
+ * the thread's previous trap. */
+static BOOL is_int3_trap( const siginfo_t *siginfo, ucontext_t *ucontext )
+{
+#ifdef SI_KERNEL
+    const BYTE *ip = (const BYTE *)RIP_sig(ucontext);
+
+    if (siginfo->si_code != SI_KERNEL) return FALSE;
+    return ip[-1] == 0xcc || (ip[-1] == 0x03 && ip[-2] == 0xcd);
+#else
+    return FALSE;
+#endif
+}
+
+
 /**********************************************************************
  *		trap_handler
  *
@@ -2384,7 +2403,7 @@ static void trap_handler( int signal, siginfo_t *siginfo, void *sigcontext )
     rec.ExceptionAddress = (void *)RIP_sig(ucontext);
     save_context( &context, ucontext );
 
-    switch (TRAP_sig(ucontext))
+    switch (is_int3_trap( siginfo, ucontext ) ? TRAP_x86_BPTFLT : TRAP_sig(ucontext))
     {
     case TRAP_x86_TRCTRAP:
         rec.ExceptionCode = EXCEPTION_SINGLE_STEP;
