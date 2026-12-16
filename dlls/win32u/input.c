@@ -405,7 +405,7 @@ static const KBDTABLES kbdus_tables =
 };
 
 static LONG clipping_cursor; /* clipping thread counter */
-static LONG enable_mouse_in_pointer = -1;
+LONG enable_mouse_in_pointer = -1;
 
 BOOL grab_pointer = TRUE;
 BOOL grab_fullscreen = FALSE;
@@ -2530,16 +2530,11 @@ void toggle_caret( HWND hwnd )
  */
 BOOL WINAPI NtUserEnableMouseInPointer( BOOL enable )
 {
-    LONG prev;
-
-    TRACE( "enable %u\n", enable );
-
-    if ((prev = InterlockedCompareExchange( &enable_mouse_in_pointer, !!enable, -1 )) != -1 && prev != enable)
-    {
+    FIXME( "enable %u semi-stub!\n", enable );
+    if (InterlockedCompareExchange( &enable_mouse_in_pointer, enable ? 1 : 0, -1 ) != -1) {
         RtlSetLastWin32Error( ERROR_ACCESS_DENIED );
         return FALSE;
     }
-
     return TRUE;
 }
 
