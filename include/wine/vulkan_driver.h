@@ -359,7 +359,7 @@ struct vulkan_funcs
 /* interface between win32u and the user drivers */
 struct vulkan_driver_funcs
 {
-    VkResult (*p_vulkan_surface_create)(HWND, VkInstance, VkSurfaceKHR *, void **);
+    VkResult (*p_vulkan_surface_create)(HWND, const struct vulkan_instance *, VkSurfaceKHR *, void **);
     void (*p_vulkan_surface_destroy)(HWND, void *);
     /* detach, update, readback, wait_present, presented_image and presented are called with the win32u surfaces
      * lock held so they must not send messages, create, move or destroy windows, or call Vulkan surface or
