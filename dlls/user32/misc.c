@@ -526,16 +526,17 @@ BOOL WINAPI GetPointerType(UINT32 id, POINTER_INPUT_TYPE *type)
 
 BOOL WINAPI GetPointerInfo(UINT32 id, POINTER_INFO *info)
 {
-    POINTER_INFO frame = NtUserGetThreadInfo()->mouse_frame;
-    FIXME("(%d %p): stubb\n", id, info);
-    if (!id || !info || !frame.frameId || id != frame.pointerId)
+    UINT32 count = 1;
+
+    TRACE( "id %d, info %p\n", id, info );
+
+    if (!info)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
 
-    *info = frame;
-    return TRUE;
+    return NtUserGetPointerInfoList( id, PT_POINTER, 0, 0, sizeof(*info), &count, &count, info );
 }
 
 LRESULT WINAPI ImeWndProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
