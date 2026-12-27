@@ -2327,6 +2327,28 @@ static void check_command_line( int argc, char *argv[] )
 
 
 /***********************************************************************
+ *           init_native_stack_size
+ *
+ * Set the default stack size for threads that are created by native libraries.
+ */
+static void init_native_stack_size(void)
+{
+#ifdef HAVE_PTHREAD_SETATTR_DEFAULT_NP
+    static const size_t native_stack_size = 8 * 1024 * 1024;
+    pthread_attr_t attr;
+    size_t size;
+
+    pthread_attr_init( &attr );
+    /* this is initialized to the current default size */
+    if (!pthread_attr_getstacksize( &attr, &size ) && size < native_stack_size &&
+        !pthread_attr_setstacksize( &attr, native_stack_size ))
+        pthread_setattr_default_np( &attr );
+    pthread_attr_destroy( &attr );
+#endif
+}
+
+
+/***********************************************************************
  *           __wine_main
  *
  * Main entry point called by the wine loader.
@@ -2359,6 +2381,7 @@ DECLSPEC_EXPORT void __wine_main( int argc, char *argv[] )
 #ifdef RLIMIT_AS
     set_max_limit( RLIMIT_AS );
 #endif
+    init_native_stack_size();
 
     virtual_init();
     init_environment();

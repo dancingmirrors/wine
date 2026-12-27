@@ -18635,6 +18635,12 @@ then :
   printf '%s\n' "#define HAVE_PTHREAD_GETTHREADID_NP 1" >>confdefs.h
 
 fi
+ac_fn_c_check_func "$LINENO" "pthread_setattr_default_np" "ac_cv_func_pthread_setattr_default_np"
+if test "x$ac_cv_func_pthread_setattr_default_np" = xyes
+then :
+  printf '%s\n' "#define HAVE_PTHREAD_SETATTR_DEFAULT_NP 1" >>confdefs.h
+
+fi
 
 LIBS="$ac_wine_check_funcs_save_LIBS"
 

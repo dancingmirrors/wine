@@ -339,6 +339,9 @@
 /* Define to 1 if you have the <pthread_np.h> header file. */
 #undef HAVE_PTHREAD_NP_H
 
+/* Define to 1 if you have the 'pthread_setattr_default_np' function. */
+#undef HAVE_PTHREAD_SETATTR_DEFAULT_NP
+
 /* Define to 1 if you have the <pwd.h> header file. */
 #undef HAVE_PWD_H
 
