@@ -586,6 +586,26 @@ void WINAPI RtlAcquireSRWLockShared( RTL_SRWLOCK *lock )
     }
 }
 
+/* DEBUG: show who is releasing a lock that isn't held */
+static void dump_lock_caller( void *lock )
+{
+    static LONG count;
+    void *frames[32];
+    LDR_DATA_TABLE_ENTRY *mod;
+    USHORT i, nb;
+
+    if (InterlockedIncrement( &count ) > 10) return;
+    nb = RtlCaptureStackBackTrace( 0, ARRAY_SIZE(frames), frames, NULL );
+    for (i = 0; i < nb; i++)
+    {
+        if (!LdrFindEntryForAddress( frames[i], &mod ))
+            ERR( "  lock %p #%02u %s+%#Ix\n", lock, i, debugstr_us(&mod->BaseDllName),
+                 (char *)frames[i] - (char *)mod->DllBase );
+        else
+            ERR( "  lock %p #%02u %p\n", lock, i, frames[i] );
+    }
+}
+
 /***********************************************************************
  *              RtlReleaseSRWLockExclusive (NTDLL.@)
  */
@@ -599,7 +619,11 @@ void WINAPI RtlReleaseSRWLockExclusive( RTL_SRWLOCK *lock )
         old.s = *u.s;
         new = old;
 
-        if (!(old.s.exclusive_waiters & 1)) ERR("Lock %p is not owned exclusive!\n", lock);
+        if (!(old.s.exclusive_waiters & 1))
+        {
+            ERR("Lock %p is not owned exclusive! (value %#lx)\n", lock, old.l);
+            dump_lock_caller( lock );
+        }
 
         new.s.owners = 0;
         new.s.exclusive_waiters &= ~1;
@@ -910,7 +934,7 @@ NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size
     ret = NtWaitForAlertByThreadId( NULL, timeout );
 
     /* We may have already been removed by a call to RtlWakeAddressSingle() or RtlWakeAddressAll(). */
-    if (entry.addr)
+    if (*(void * volatile *)&entry.addr)
     {
         spin_lock( &queue->lock );
         if (entry.addr)
@@ -932,7 +956,7 @@ void WINAPI RtlWakeAddressAll( const void *addr )
     struct futex_queue *queue = get_futex_queue( addr );
     struct futex_entry *entry, *next;
     unsigned int count = 0, i;
-    DWORD tids[256];
+    DWORD tids[256], tid;
 
     TRACE("%p\n", addr);
 
@@ -947,14 +971,16 @@ void WINAPI RtlWakeAddressAll( const void *addr )
     {
         if (entry->addr == addr)
         {
-            entry->addr = NULL;
+            tid = entry->tid;
             list_remove( &entry->entry );
+            /* The entry is on the waiter's stack, and may be gone as soon as addr is cleared. */
+            InterlockedExchangePointer( (void **)&entry->addr, NULL );
             /* Try to buffer wakes, so that we don't make a system call while
              * holding a spinlock. */
             if (count < ARRAY_SIZE(tids))
-                tids[count++] = entry->tid;
+                tids[count++] = tid;
             else
-                NtAlertThreadByThreadId( (HANDLE)(DWORD_PTR)entry->tid );
+                NtAlertThreadByThreadId( (HANDLE)(DWORD_PTR)tid );
         }
     }
 
@@ -993,8 +1019,9 @@ void WINAPI RtlWakeAddressSingle( const void *addr )
             /* Remove this entry from the queue, so that a simultaneous call to
              * RtlWakeAddressSingle() will not also wake it—two simultaneous
              * calls must wake at least two waiters if they exist. */
-            entry->addr = NULL;
             list_remove( &entry->entry );
+            /* The entry is on the waiter's stack, and may be gone as soon as addr is cleared. */
+            InterlockedExchangePointer( (void **)&entry->addr, NULL );
             break;
         }
     }

@@ -2865,21 +2865,10 @@ static void STDMETHODCALLTYPE d2d_geometry_sink_AddLines(ID2D1GeometrySink *ifac
     geometry->u.path.segment_count += count;
 }
 
-static void STDMETHODCALLTYPE d2d_geometry_sink_AddBeziers(ID2D1GeometrySink *iface,
-        const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
+static BOOL d2d_figure_add_beziers(struct d2d_figure *figure, const D2D1_BEZIER_SEGMENT *beziers, unsigned int count)
 {
-    struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
-    struct d2d_figure *figure = &geometry->u.path.figures[geometry->u.path.figure_count - 1];
     D2D1_POINT_2F p;
     unsigned int i;
-
-    TRACE("iface %p, beziers %p, count %u.\n", iface, beziers, count);
-
-    if (geometry->u.path.state != D2D_GEOMETRY_STATE_FIGURE)
-    {
-        geometry->u.path.state = D2D_GEOMETRY_STATE_ERROR;
-        return;
-    }
 
     for (i = 0; i < count; ++i)
     {
@@ -2889,8 +2878,7 @@ static void STDMETHODCALLTYPE d2d_geometry_sink_AddBeziers(ID2D1GeometrySink *if
                 || !d2d_figure_add_original_bezier_controls(figure, 1, &beziers[i].point2))
         {
             ERR("Failed to add cubic Bézier controls.\n");
-            geometry->u.path.state = D2D_GEOMETRY_STATE_ERROR;
-            return;
+            return FALSE;
         }
 
         /* FIXME: This tries to approximate a cubic Bézier with a quadratic one. */
@@ -2906,18 +2894,256 @@ static void STDMETHODCALLTYPE d2d_geometry_sink_AddBeziers(ID2D1GeometrySink *if
         if (!d2d_figure_add_bezier_controls(figure, 1, &p))
         {
             ERR("Failed to add bezier control.\n");
-            geometry->u.path.state = D2D_GEOMETRY_STATE_ERROR;
-            return;
+            return FALSE;
         }
 
         if (!d2d_figure_add_vertex(figure, beziers[i].point3))
         {
             ERR("Failed to add bezier vertex.\n");
-            geometry->u.path.state = D2D_GEOMETRY_STATE_ERROR;
-            return;
+            return FALSE;
         }
 
         d2d_rect_union(&figure->bounds, &bezier_bounds);
+    }
+
+    return TRUE;
+}
+
+static bool d2d_arc_check_radius(float halfchord2, float fuzz2, float *radius)
+{
+    bool accept = !(*radius * *radius <= halfchord2 * fuzz2);
+    if (accept)
+    {
+        if (*radius < 0.0f)
+            *radius = -*radius;
+    }
+    return accept;
+}
+
+static int d2d_arc_get_piece_count(const D2D_POINT_2F *start, const D2D_POINT_2F *end,
+        bool large_arc, bool sweep_up, float *cos_angle, float *sin_angle)
+{
+    float angle;
+    int count;
+
+    *cos_angle = d2d_point_dot(start, end);
+    *sin_angle = start->x * end->y - start->y * end->x;
+
+    if (*cos_angle >= 0.0f)
+    {
+        if (!large_arc) return 1;
+        count = 4;
+    }
+    else
+    {
+        count = large_arc ? 3 : 2;
+    }
+
+    angle = atan2f(*sin_angle, *cos_angle);
+    if (sweep_up)
+    {
+        if (angle < 0.0f)
+            angle += 2.0f * M_PI;
+    }
+    else
+    {
+        if (angle > 0.0f)
+            angle -= 2.0f * M_PI;
+    }
+
+    angle /= count;
+    *cos_angle = cosf(angle);
+    *sin_angle = sinf(angle);
+
+    return count;
+}
+
+static float d2d_arc_get_bezier_distance(float rDot, bool sweep_up)
+{
+    float denom_squared, denominator;
+    const float fuzz = 1.e-6;
+    float numerator, rA, dist;
+
+    rA = 0.5f * (1.0f + rDot);
+    if (rA < 0.0f)
+        return 0.0f;
+
+    denom_squared = 1.0f - rA;
+    if (denom_squared <= 0.0f)
+        return 0.0f;
+
+    denominator = sqrt(denom_squared);
+    numerator = (4.0f / 3.0f) * (1.0f - sqrt(rA));
+
+    dist = (numerator <= denominator * fuzz) ? 0.0f : numerator / denominator;
+    if (!sweep_up)
+        dist = -dist;
+
+    return dist;
+}
+
+/* Approximation logic is taken in its entirety from WpfGfx graphics core of
+   Windows Presentation Foundation framework, distributed under MIT license. */
+static int d2d_arc_to_bezier(const D2D_POINT_2F *start_point, const D2D1_ARC_SEGMENT *arc, D2D_POINT_2F *points)
+{
+    float x, y, rHalfChord2, rCos, rSin, rCosArcAngle, rSinArcAngle, dist, rotation;
+    D2D_POINT_2F ptStart, ptEnd, vecToBez1, vecToBez2;
+    const float FUZZ = 1.e-6;
+    const float PI_OVER_180 = 0.0174532925199432957692;
+    bool large_arc, sweep_up;
+    D2D_POINT_2F center, radius;
+    D2D1_MATRIX_3X2_F m;
+    int cPieces = -1;
+
+    float fuzz2 = FUZZ * FUZZ;
+    int i, j;
+
+    d2d_point_set(&radius, arc->size.width, arc->size.height);
+    rotation = arc->rotationAngle;
+    large_arc = arc->arcSize == D2D1_ARC_SIZE_LARGE;
+    sweep_up = arc->sweepDirection == D2D1_SWEEP_DIRECTION_CLOCKWISE;
+
+    x = 0.5f * (arc->point.x - start_point->x);
+    y = 0.5f * (arc->point.y - start_point->y);
+
+    rHalfChord2 = x * x + y * y;
+    if (rHalfChord2 < fuzz2)
+        return -1;
+
+    if (!d2d_arc_check_radius(rHalfChord2, fuzz2, &radius.x) ||
+        !d2d_arc_check_radius(rHalfChord2, fuzz2, &radius.y))
+    {
+        *points = arc->point;
+        return 0;
+    }
+
+    if (fabs(rotation) < FUZZ)
+    {
+        rCos = 1.0f;
+        rSin = 0.0f;
+    }
+    else
+    {
+        float tmp;
+
+        rotation = -rotation * PI_OVER_180;
+
+        rCos = cosf(rotation);
+        rSin = sinf(rotation);
+
+        tmp = x * rCos - y * rSin;
+        y = x * rSin + y * rCos;
+        x = tmp;
+    }
+
+    x /= radius.x;
+    y /= radius.y;
+
+    rHalfChord2 = x * x + y * y;
+    if (rHalfChord2 > 1.0f)
+    {
+        float tmp = sqrtf(rHalfChord2);
+
+        radius.x *= tmp;
+        radius.y *= tmp;
+        d2d_point_set(&center, 0.0f, 0.0f);
+
+        x /= tmp;
+        y /= tmp;
+    }
+    else
+    {
+        float tmp = sqrtf((1.0f - rHalfChord2) / rHalfChord2);
+        if (large_arc != sweep_up)
+        {
+            center.x = -tmp * y;
+            center.y = tmp * x;
+        }
+        else
+        {
+            center.x = tmp * y;
+            center.y = -tmp * x;
+        }
+    }
+
+    d2d_point_set(&ptStart, -x - center.x, -y - center.y);
+    d2d_point_set(&ptEnd, x - center.x, y - center.y);
+
+    m._11 = rCos * radius.x;
+    m._12 = -rSin * radius.x;
+    m._21 = rSin * radius.y;
+    m._22 = rCos * radius.y;
+    m._31 = 0.5f * (arc->point.x + start_point->x);
+    m._32 = 0.5f * (arc->point.y + start_point->y);
+    m._31 += (m._11 * center.x + m._21 * center.y);
+    m._32 += (m._12 * center.x + m._22 * center.y);
+
+    cPieces = d2d_arc_get_piece_count(&ptStart, &ptEnd, large_arc, sweep_up, &rCosArcAngle, &rSinArcAngle);
+
+    dist = d2d_arc_get_bezier_distance(rCosArcAngle, sweep_up);
+    d2d_point_set(&vecToBez1, -dist * ptStart.y, dist * ptStart.x);
+
+    j = 0;
+    for (i = 1; i < cPieces; ++i)
+    {
+        D2D_POINT_2F ptPieceEnd;
+
+        d2d_point_set(&ptPieceEnd, ptStart.x * rCosArcAngle - ptStart.y * rSinArcAngle,
+                              ptStart.x * rSinArcAngle + ptStart.y * rCosArcAngle);
+        d2d_point_set(&vecToBez2, -dist * ptPieceEnd.y, dist * ptPieceEnd.x);
+
+        d2d_point_transform(&points[j++], &m, ptStart.x + vecToBez1.x, ptStart.y + vecToBez1.y);
+        d2d_point_transform(&points[j++], &m, ptPieceEnd.x - vecToBez2.x, ptPieceEnd.y - vecToBez2.y);
+        d2d_point_transform(&points[j++], &m, ptPieceEnd.x, ptPieceEnd.y);
+
+        ptStart = ptPieceEnd;
+        vecToBez1 = vecToBez2;
+    }
+
+    d2d_point_set(&vecToBez2, -dist * ptEnd.y, dist * ptEnd.x);
+    d2d_point_transform(&points[j++], &m, ptStart.x + vecToBez1.x, ptStart.y + vecToBez1.y);
+    d2d_point_transform(&points[j++], &m, ptEnd.x - vecToBez2.x, ptEnd.y - vecToBez2.y);
+    d2d_point_set(&points[j], arc->point.x, arc->point.y);
+
+    return cPieces;
+}
+
+static BOOL d2d_figure_add_arc(struct d2d_figure *figure, const D2D1_ARC_SEGMENT *arc)
+{
+    D2D_POINT_2F points[12];
+    int count;
+
+    count = d2d_arc_to_bezier(&figure->vertices[figure->vertex_count - 1], arc, points);
+
+    if (count > 0)
+        return d2d_figure_add_beziers(figure, (const D2D1_BEZIER_SEGMENT *)points, count);
+
+    if (!count)
+    {
+        figure->vertex_types[figure->vertex_count - 1] = D2D_VERTEX_TYPE_LINE;
+        return d2d_figure_add_vertex(figure, points[0]);
+    }
+
+    return TRUE;
+}
+
+static void STDMETHODCALLTYPE d2d_geometry_sink_AddBeziers(ID2D1GeometrySink *iface,
+        const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
+{
+    struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
+
+    TRACE("iface %p, beziers %p, count %u.\n", iface, beziers, count);
+
+    if (geometry->u.path.state != D2D_GEOMETRY_STATE_FIGURE)
+    {
+        geometry->u.path.state = D2D_GEOMETRY_STATE_ERROR;
+        return;
+    }
+
+    if (!d2d_figure_add_beziers(&geometry->u.path.figures[geometry->u.path.figure_count - 1], beziers, count))
+    {
+        geometry->u.path.state = D2D_GEOMETRY_STATE_ERROR;
+        return;
     }
 
     geometry->u.path.segment_count += count;
@@ -3335,7 +3561,7 @@ static void STDMETHODCALLTYPE d2d_geometry_sink_AddArc(ID2D1GeometrySink *iface,
 {
     struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
 
-    FIXME("iface %p, arc %p stub!\n", iface, arc);
+    TRACE("iface %p, arc %p.\n", iface, arc);
 
     if (geometry->u.path.state != D2D_GEOMETRY_STATE_FIGURE)
     {
@@ -3343,9 +3569,10 @@ static void STDMETHODCALLTYPE d2d_geometry_sink_AddArc(ID2D1GeometrySink *iface,
         return;
     }
 
-    if (!d2d_figure_add_vertex(&geometry->u.path.figures[geometry->u.path.figure_count - 1], arc->point))
+    if (!d2d_figure_add_arc(&geometry->u.path.figures[geometry->u.path.figure_count - 1], arc))
     {
-        ERR("Failed to add vertex.\n");
+        ERR("Failed to add arc.\n");
+        geometry->u.path.state = D2D_GEOMETRY_STATE_ERROR;
         return;
     }
 

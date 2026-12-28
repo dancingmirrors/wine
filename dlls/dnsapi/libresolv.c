@@ -30,7 +30,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/types.h>
+#include <pthread.h>
 
+#ifdef HAVE_ARPA_INET_H
+# include <arpa/inet.h>
+#endif
 #ifdef HAVE_NETINET_IN_H
 # include <netinet/in.h>
 #endif
@@ -59,11 +63,68 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dnsapi);
 
+#ifndef HAVE_RES_GETSERVERS
+
+/* musl has a dummy res_init() that never fills _res, so read the name servers ourselves */
+static void read_resolv_conf(void)
+{
+#ifdef HAVE_STRUCT___RES_STATE__U__EXT_NSCOUNT6
+    static struct sockaddr_in6 addrs6[MAXNS];
+    struct in6_addr addr6;
+#endif
+    struct in_addr addr;
+    char line[256], *str, *end;
+    int count = 0;
+    FILE *file;
+
+    if (_res.nscount) return;
+    if (!(file = fopen( "/etc/resolv.conf", "r" ))) return;
+
+    while (count < MAXNS && fgets( line, sizeof(line), file ))
+    {
+        if (strncmp( line, "nameserver", 10 )) continue;
+        str = line + 10;
+        if (*str != ' ' && *str != '\t') continue;
+        str += strspn( str, " \t" );
+        end = str + strcspn( str, "% \t\r\n" );
+        *end = 0;
+
+        if (inet_pton( AF_INET, str, &addr ) == 1)
+        {
+            _res.nsaddr_list[count].sin_family = AF_INET;
+            _res.nsaddr_list[count].sin_port = htons( 53 );
+            _res.nsaddr_list[count].sin_addr = addr;
+            count++;
+        }
+#ifdef HAVE_STRUCT___RES_STATE__U__EXT_NSCOUNT6
+        else if (inet_pton( AF_INET6, str, &addr6 ) == 1)
+        {
+            addrs6[count].sin6_family = AF_INET6;
+            addrs6[count].sin6_port = htons( 53 );
+            addrs6[count].sin6_addr = addr6;
+            _res._u._ext.nsaddrs[count] = &addrs6[count];
+            count++;
+        }
+#endif
+    }
+    fclose( file );
+    _res.nscount = count;
+}
+
+#endif /* HAVE_RES_GETSERVERS */
+
 /* call res_init() just once because of a bug in Mac OS X 10.4 */
 /* call once per thread on systems that have per-thread _res */
 static void init_resolver( void )
 {
+#ifndef HAVE_RES_GETSERVERS
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+#endif
+
     if (!(_res.options & RES_INIT)) res_init();
+#ifndef HAVE_RES_GETSERVERS
+    if (!_res.nscount) pthread_once( &once, read_resolv_conf );
+#endif
 }
 
 static unsigned long map_options( DWORD options )
