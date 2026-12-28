@@ -58,7 +58,9 @@ static void     (WINAPI * pDbgUiSetThreadDebugObject)(HANDLE);
 static NTSTATUS (WINAPI * pNtSystemDebugControl)(SYSDBG_COMMAND,PVOID,ULONG,PVOID,ULONG,PULONG);
 
 static BOOL is_wow64;
+#ifndef _WIN64
 static BOOL old_wow64;
+#endif
 
 /* one_before_last_pid is used to be able to compare values of a still running process
    with the output of the test_query_process_times and test_query_process_handlecount tests.
@@ -115,6 +117,7 @@ static void InitFunctionPtrs(void)
 
     if (!IsWow64Process( GetCurrentProcess(), &is_wow64 )) is_wow64 = FALSE;
 
+#ifndef _WIN64
     if (is_wow64)
     {
         TEB64 *teb64 = ULongToPtr( NtCurrentTeb()->GdiBatchCount );
@@ -125,6 +128,7 @@ static void InitFunctionPtrs(void)
             old_wow64 = !peb64->LdrData;
         }
     }
+#endif
 
     pGetSystemDEPPolicy = (void *)GetProcAddress(hkernel32, "GetSystemDEPPolicy");
     pGetLogicalProcessorInformationEx = (void *) GetProcAddress(hkernel32, "GetLogicalProcessorInformationEx");
