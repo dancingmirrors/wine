@@ -160,6 +160,7 @@ static inline void get_event_data( XEvent *event )
 {
 #if defined(GenericEvent) && defined(HAVE_XEVENT_XCOOKIE)
     if (event->xany.type != GenericEvent) return;
+    if (event->xcookie.data) return; /* already retrieved */
     if (!pXGetEventData || !pXGetEventData( event->xany.display, event )) event->xcookie.data = NULL;
 #endif
 }
@@ -471,13 +472,75 @@ static inline BOOL call_event_handler( Display *display, XEvent *event )
 }
 
 
+/* whether the current thread receives the raw input of the entire desktop */
+static BOOL is_rawinput_thread(void)
+{
+#ifdef HAVE_X11_EXTENSIONS_XINPUT2_H
+    return x11drv_thread_data()->xinput2_rawinput;
+#else
+    return FALSE;
+#endif
+}
+
+
+/* releasing something that was pressed before the overlay got active still goes to the
+ * application, which would otherwise believe that it is being held */
+static BOOL is_steam_overlay_press( BYTE *pressed, UINT index, BOOL press, BOOL overlay_active )
+{
+    BYTE *bits = pressed + (index & 0xff) / 8, mask = 1 << (index % 8);
+    BOOL was_pressed = !!(*bits & mask);
+
+    if (!press) *bits &= ~mask;
+    else if (!overlay_active) *bits |= mask;
+    return overlay_active && (press || !was_pressed);
+}
+
+
+/***********************************************************************
+ *           is_steam_overlay_input
+ *
+ * Check if an input event belongs to the Steam overlay.
+ */
+static BOOL is_steam_overlay_input( XEvent *event, BOOL overlay_active )
+{
+    struct x11drv_thread_data *data = x11drv_thread_data();
+
+    switch (event->type)
+    {
+    case KeyPress:
+    case KeyRelease:
+        return is_steam_overlay_press( data->pressed_keys, event->xkey.keycode, event->type == KeyPress, overlay_active );
+    case ButtonPress:
+    case ButtonRelease:
+        return is_steam_overlay_press( data->pressed_buttons, event->xbutton.button, event->type == ButtonPress, overlay_active );
+#ifdef HAVE_X11_EXTENSIONS_XINPUT2_H
+    case GenericEvent:
+        switch (event->xcookie.evtype)
+        {
+        case XI_DeviceChanged:
+            return FALSE;
+        case XI_RawButtonPress:
+        case XI_RawButtonRelease:
+            get_event_data( event );
+            if (!event->xcookie.data) return overlay_active;
+            return is_steam_overlay_press( data->pressed_buttons, ((XIRawEvent *)event->xcookie.data)->detail,
+                                           event->xcookie.evtype == XI_RawButtonPress, overlay_active );
+        }
+        break;
+#endif
+    }
+    return overlay_active;
+}
+
+
 /***********************************************************************
  *           process_events
  */
 static BOOL process_events( Display *display, Bool (*filter)(Display*, XEvent*,XPointer), ULONG_PTR arg )
 {
+    static const ULONG_PTR overlay_filter = QS_KEY | QS_MOUSEBUTTON | QS_MOUSEMOVE;
     XEvent event, prev_event;
-    int count = 0;
+    int count = 0, overlay_active = -1;
     BOOL queued = FALSE;
     enum event_merge_action action = MERGE_DISCARD;
 
@@ -485,6 +548,15 @@ static BOOL process_events( Display *display, Bool (*filter)(Display*, XEvent*,X
     while (XCheckIfEvent( display, &event, filter, (char *)arg ))
     {
         count++;
+        if (filter_event( display, &event, (char *)overlay_filter ))
+        {
+            if (overlay_active == -1) overlay_active = is_steam_overlay_active( is_rawinput_thread() );
+            if (is_steam_overlay_input( &event, overlay_active ))
+            {
+                free_event_data( &event );
+                continue;
+            }
+        }
         if (XFilterEvent( &event, None ))
         {
             /*

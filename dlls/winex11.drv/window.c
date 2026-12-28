@@ -104,6 +104,8 @@ static XContext host_window_context = 0;
 static Time last_user_time;
 static Window user_time_window;
 
+const WCHAR steam_overlay_prop[] =
+    {'_','_','w','i','n','e','_','x','1','1','_','s','t','e','a','m','_','o','v','e','r','l','a','y',0};
 static const WCHAR whole_window_prop[] =
     {'_','_','w','i','n','e','_','x','1','1','_','w','h','o','l','e','_','w','i','n','d','o','w',0};
 static const WCHAR clip_window_prop[] =
@@ -2435,6 +2437,7 @@ static void create_whole_window( struct x11drv_win_data *data )
 
     XSaveContext( data->display, data->whole_window, winContext, (char *)data->hwnd );
     NtUserSetProp( data->hwnd, whole_window_prop, (HANDLE)data->whole_window );
+    if (has_steam_overlay()) NtUserSetProp( data->hwnd, steam_overlay_prop, (HANDLE)TRUE );
 
     /* set the window text */
     if (!NtUserInternalGetWindowText( data->hwnd, text, ARRAY_SIZE( text ))) text[0] = 0;

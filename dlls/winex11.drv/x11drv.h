@@ -408,6 +408,8 @@ struct x11drv_thread_data
     int      xinput2_pointer;      /* XInput2 master pointer device id */
     int      xinput2_rawinput;     /* XInput2 rawinput-only thread */
 #endif /* HAVE_X11_EXTENSIONS_XINPUT2_H */
+    BYTE     pressed_keys[32];     /* bitmap of keycodes pressed outside of the Steam overlay */
+    BYTE     pressed_buttons[32];  /* bitmap of buttons pressed outside of the Steam overlay */
 };
 
 extern struct x11drv_thread_data *x11drv_init_thread_data(void);
@@ -464,6 +466,7 @@ extern int alloc_system_colors;
 extern int xrender_error_base;
 extern char *process_name;
 extern Display *clipboard_display;
+extern const WCHAR steam_overlay_prop[];
 
 /* atoms */
 
@@ -734,6 +737,8 @@ extern void move_resize_window( HWND hwnd, int dir, POINT pos );
 extern void X11DRV_InitKeyboard( Display *display );
 extern void X11DRV_InitMouse( Display *display );
 extern BOOL X11DRV_ProcessEvents( DWORD mask );
+extern BOOL has_steam_overlay(void);
+extern BOOL is_steam_overlay_active( BOOL foreground );
 extern HWND *build_hwnd_list(void);
 
 typedef int (*x11drv_error_callback)( Display *display, XErrorEvent *event, void *arg );

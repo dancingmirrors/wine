@@ -1523,6 +1523,9 @@ BOOL X11DRV_GetCursorPos(LPPOINT pos)
     unsigned int xstate;
     BOOL ret;
 
+    /* keep the last known position while the pointer belongs to the Steam overlay */
+    if (is_steam_overlay_active( FALSE )) return TRUE;
+
     ret = XQueryPointer( display, root_window, &root, &child, &rootX, &rootY, &winX, &winY, &xstate );
     if (ret)
     {

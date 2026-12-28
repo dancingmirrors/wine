@@ -85,6 +85,7 @@ int copy_default_colors = 128;
 int alloc_system_colors = 256;
 int xrender_error_base = 0;
 char *process_name = NULL;
+static HANDLE steam_overlay_event;
 
 static x11drv_error_callback err_callback;   /* current callback for error */
 static Display *err_callback_display;        /* display callback is set for */
@@ -705,6 +706,67 @@ static void init_visuals( Display *display, int screen )
 }
 
 /***********************************************************************
+ *           has_steam_overlay
+ *
+ * Check whether the Steam overlay may own the input of this process.
+ *
+ * lsteamclient keeps steam_overlay_event set while the overlay is active, but
+ * the event is shared by the entire prefix. Ignore it in processes that Steam
+ * didn't start, and if it was left set by a game that exited with its overlay
+ * open, until it gets reset.
+ */
+BOOL has_steam_overlay(void)
+{
+    static BOOL seen_inactive;
+    LARGE_INTEGER timeout = {0};
+
+    if (!steam_overlay_event || !getenv( "SteamGameId" )) return FALSE;
+    if (!seen_inactive) seen_inactive = NtWaitForSingleObject( steam_overlay_event, FALSE, &timeout ) != WAIT_OBJECT_0;
+    return seen_inactive;
+}
+
+
+/***********************************************************************
+ *           is_steam_overlay_active
+ *
+ * Check whether the Steam overlay owns the input of this process, or of the
+ * foreground window for the thread that receives raw input for all of them.
+ */
+BOOL is_steam_overlay_active( BOOL foreground )
+{
+    LARGE_INTEGER timeout = {0};
+    HWND hwnd;
+
+    if (!foreground && !has_steam_overlay()) return FALSE;
+    if (!steam_overlay_event || NtWaitForSingleObject( steam_overlay_event, FALSE, &timeout ) != WAIT_OBJECT_0) return FALSE;
+    return !foreground || ((hwnd = NtUserGetForegroundWindow()) && NtUserGetProp( hwnd, steam_overlay_prop ));
+}
+
+
+/***********************************************************************
+ *           init_steam_overlay_event
+ */
+static void init_steam_overlay_event(void)
+{
+    OBJECT_ATTRIBUTES attr;
+    UNICODE_STRING str;
+    WCHAR buffer[MAX_PATH];
+    char path[MAX_PATH];
+
+    str.Length = snprintf( path, sizeof(path), "\\Sessions\\%u\\BaseNamedObjects\\__wine_steamclient_GameOverlayActivated",
+                           (int)NtCurrentTeb()->Peb->SessionId );
+    ascii_to_unicode( buffer, path, str.Length + 1 );
+    str.Length *= sizeof(WCHAR);
+    str.MaximumLength = str.Length + sizeof(WCHAR);
+    str.Buffer = buffer;
+
+    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, 0, NULL );
+    NtCreateEvent( &steam_overlay_event, EVENT_ALL_ACCESS, &attr, NotificationEvent, FALSE );
+    has_steam_overlay(); /* check the initial state */
+}
+
+
+/***********************************************************************
  *           X11DRV process initialisation routine
  */
 static NTSTATUS x11drv_init( void *arg )
@@ -724,6 +786,7 @@ static NTSTATUS x11drv_init( void *arg )
 #endif
 
     setup_options();
+    init_steam_overlay_event();
 
     /* Open display */
 
