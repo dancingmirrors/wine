@@ -1,0 +1,88 @@
+#pragma makedep header
+
+import "dxgi1_6.idl";
+
+[
+    object,
+    local,
+    uuid(1e7895a1-1bc3-4f9c-a670-290a4bc9581a)
+]
+interface IDXGIVkSurfaceFactory : IUnknown
+{
+    int /* VkResult */ CreateSurface(
+        [in] struct VkInstance_T *vk_instance,
+        [in] struct VkPhysicalDevice_T *vk_physical_device,
+        [out] UINT64 /* VkSurfaceKHR */ *vk_surface
+    );
+}
+
+[
+    object,
+    local,
+    uuid(e4a9059e-b569-46ab-8de7-501bd2bc7f7a)
+]
+interface IDXGIVkSwapChain : IUnknown
+{
+    HRESULT GetDesc(
+        [out] DXGI_SWAP_CHAIN_DESC1 *desc
+    );
+    HRESULT GetAdapter(
+        [in] REFIID iid,
+        [out] void **adapter
+    );
+    HRESULT GetDevice(
+        [in] REFIID iid,
+        [out] void **device
+    );
+    HRESULT GetImage(
+        [in] UINT idx,
+        [in] REFIID iid,
+        [out] void **image
+    );
+    UINT GetImageIndex();
+    UINT GetFrameLatency();
+    HANDLE GetFrameLatencyEvent();
+    HRESULT ChangeProperties(
+        [in] const DXGI_SWAP_CHAIN_DESC1 *desc,
+        [in] const UINT *node_masks,
+        [in] IUnknown *const *present_queues
+    );
+    HRESULT SetPresentRegion(
+        [in] const RECT *region
+    );
+    HRESULT SetGammaControl(
+        [in] UINT control_point_count,
+        [in] const DXGI_RGB *control_points
+    );
+    HRESULT SetFrameLatency(
+        [in] UINT max_latency
+    );
+    HRESULT Present(
+        [in] UINT sync_interval,
+        [in] UINT flags,
+        [in] const DXGI_PRESENT_PARAMETERS *parameters
+    );
+    UINT CheckColorSpaceSupport(
+        [in] DXGI_COLOR_SPACE_TYPE color_space
+    );
+    HRESULT SetColorSpace(
+        [in] DXGI_COLOR_SPACE_TYPE color_space
+    );
+    HRESULT SetHDRMetaData(
+        [in] const void *metadata
+    );
+}
+
+[
+    object,
+    local,
+    uuid(e7d6c3ca-23a0-4e08-9f2f-ea5231df6633)
+]
+interface IDXGIVkSwapChainFactory : IUnknown
+{
+    HRESULT CreateSwapChain(
+        [in] IDXGIVkSurfaceFactory *surface_factory,
+        [in] const DXGI_SWAP_CHAIN_DESC1 *desc,
+        [out] IDXGIVkSwapChain **swapchain
+    );
+}

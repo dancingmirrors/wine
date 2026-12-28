@@ -108,6 +108,12 @@ enum vkd3d_api_version
 
 typedef HRESULT (*PFN_vkd3d_signal_event)(HANDLE event);
 
+/**
+ * Called when a command queue is queried for an interface that vkd3d doesn't
+ * implement. This is specific to Wine, and not part of upstream vkd3d.
+ */
+typedef HRESULT (*PFN_vkd3d_query_queue_interface)(ID3D12CommandQueue *queue, REFIID iid, void **object);
+
 typedef void * (*PFN_vkd3d_thread)(void *data);
 
 typedef void * (*PFN_vkd3d_create_thread)(PFN_vkd3d_thread thread_main, void *data);
@@ -487,6 +493,9 @@ VKD3D_API void vkd3d_set_log_callback(PFN_vkd3d_log callback);
  */
 VKD3D_API HRESULT vkd3d_queue_signal_on_cpu(ID3D12CommandQueue *queue,
         ID3D12Fence *fence, uint64_t value);
+
+/** This is specific to Wine, see PFN_vkd3d_query_queue_interface. */
+VKD3D_API void vkd3d_set_queue_interface_callback(PFN_vkd3d_query_queue_interface callback);
 
 #endif  /* VKD3D_NO_PROTOTYPES */
 

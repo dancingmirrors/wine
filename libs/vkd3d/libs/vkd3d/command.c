@@ -6485,6 +6485,13 @@ static inline struct d3d12_command_queue *impl_from_ID3D12CommandQueue(ID3D12Com
     return CONTAINING_RECORD(iface, struct d3d12_command_queue, ID3D12CommandQueue_iface);
 }
 
+static PFN_vkd3d_query_queue_interface query_queue_interface_callback;
+
+void vkd3d_set_queue_interface_callback(PFN_vkd3d_query_queue_interface callback)
+{
+    query_queue_interface_callback = callback;
+}
+
 static HRESULT STDMETHODCALLTYPE d3d12_command_queue_QueryInterface(ID3D12CommandQueue *iface,
         REFIID riid, void **object)
 {
@@ -6500,6 +6507,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_command_queue_QueryInterface(ID3D12Comman
         *object = iface;
         return S_OK;
     }
+
+    if (query_queue_interface_callback && SUCCEEDED(query_queue_interface_callback(iface, riid, object)))
+        return S_OK;
 
     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
 

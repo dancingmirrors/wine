@@ -17,44 +17,44 @@
  *
  */
 
-#define COBJMACROS
-#define VKD3D_NO_VULKAN_H
-#define VKD3D_NO_WIN32_TYPES
-
-#include "windef.h"
-#include "dxgi1_6.h"
-#include "d3d12.h"
-#include "wine/vulkan.h"
-
-#include <vkd3d.h>
+#include "d3d12_private.h"
 
 #include "initguid.h"
 #include "wine/wined3d.h"
 #include "wine/winedxgi.h"
-#include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 WINE_DECLARE_DEBUG_CHANNEL(winediag);
 
-static HMODULE vulkan_module;
+static PFN_vkGetInstanceProcAddr vulkan_get_instance_proc_addr;
 
 /* FIXME: We should unload vulkan-1.dll. */
 static BOOL WINAPI load_vulkan_dll_once(INIT_ONCE *once, void *param, void **context)
 {
-    vulkan_module = LoadLibraryA("vulkan-1.dll");
+    HMODULE vulkan_module, module;
+
+    if (!(vulkan_module = LoadLibraryA("vulkan-1.dll")))
+        return TRUE;
+    if (!(vulkan_get_instance_proc_addr = (void *)GetProcAddress(vulkan_module, "vkGetInstanceProcAddr")))
+        return TRUE;
+
+    /* vulkan-1.dll only forwards to winevulkan.dll. If that was already loaded
+     * by something else, like DXVK's dxgi.dll, we don't hold a reference to it,
+     * and it may get unloaded while we still have Vulkan objects. */
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+            (const char *)vulkan_get_instance_proc_addr, &module))
+        ERR("Failed to pin the Vulkan library, error %lu.\n", GetLastError());
+
     return TRUE;
 }
 
-static PFN_vkGetInstanceProcAddr load_vulkan(void)
+PFN_vkGetInstanceProcAddr load_vulkan(void)
 {
     static INIT_ONCE init_once = INIT_ONCE_STATIC_INIT;
 
     InitOnceExecuteOnce(&init_once, load_vulkan_dll_once, NULL, NULL);
 
-    if (vulkan_module)
-        return (void *)GetProcAddress(vulkan_module, "vkGetInstanceProcAddr");
-
-    return NULL;
+    return vulkan_get_instance_proc_addr;
 }
 
 HRESULT WINAPI D3D12GetDebugInterface(REFIID iid, void **debug)
@@ -79,7 +79,7 @@ static HRESULT d3d12_signal_event(HANDLE event)
     return SetEvent(event) ? S_OK : E_FAIL;
 }
 
-static HRESULT d3d12_get_adapter(IWineDXGIAdapter **wine_adapter, IUnknown *adapter)
+static HRESULT d3d12_get_adapter(IDXGIAdapter **ret_adapter, IUnknown *adapter)
 {
     IDXGIAdapter *dxgi_adapter = NULL;
     IDXGIFactory4 *factory = NULL;
@@ -102,7 +102,7 @@ static HRESULT d3d12_get_adapter(IWineDXGIAdapter **wine_adapter, IUnknown *adap
         adapter = (IUnknown *)dxgi_adapter;
     }
 
-    if (FAILED(hr = IUnknown_QueryInterface(adapter, &IID_IWineDXGIAdapter, (void **)wine_adapter)))
+    if (FAILED(hr = IUnknown_QueryInterface(adapter, &IID_IDXGIAdapter, (void **)ret_adapter)))
         WARN("Invalid adapter %p, hr %#lx.\n", adapter, hr);
 
 done:
@@ -112,6 +112,33 @@ done:
         IDXGIFactory4_Release(factory);
 
     return hr;
+}
+
+static HRESULT d3d12_get_adapter_info(IDXGIAdapter *adapter, struct wine_dxgi_adapter_info *info)
+{
+    IWineDXGIAdapter *wine_adapter;
+    DXGI_ADAPTER_DESC desc;
+    HRESULT hr;
+
+    if (SUCCEEDED(IDXGIAdapter_QueryInterface(adapter, &IID_IWineDXGIAdapter, (void **)&wine_adapter)))
+    {
+        hr = IWineDXGIAdapter_get_adapter_info(wine_adapter, info);
+        IWineDXGIAdapter_Release(wine_adapter);
+        return hr;
+    }
+
+    /* This is not our dxgi.dll, but most likely DXVK's. We have to find the
+     * device by its LUID then, note that DXVK may report fake PCI IDs. */
+    TRACE("Adapter %p does not support IWineDXGIAdapter.\n", adapter);
+
+    if (FAILED(hr = IDXGIAdapter_GetDesc(adapter, &desc)))
+        return hr;
+
+    memset(info, 0, sizeof(*info));
+    info->vendor_id = desc.VendorId;
+    info->device_id = desc.DeviceId;
+    info->luid = desc.AdapterLuid;
+    return S_OK;
 }
 
 static BOOL check_vk_instance_extension(VkInstance vk_instance,
@@ -160,6 +187,7 @@ static VkPhysicalDevice d3d12_get_vk_physical_device(struct vkd3d_instance *inst
     VkPhysicalDeviceProperties properties;
     VkPhysicalDevice *vk_physical_devices;
     VkInstance vk_instance;
+    BOOL match_uuid;
     unsigned int i;
     uint32_t count;
     VkResult vr;
@@ -189,11 +217,12 @@ static VkPhysicalDevice d3d12_get_vk_physical_device(struct vkd3d_instance *inst
     if ((vr = pfn_vkEnumeratePhysicalDevices(vk_instance, &count, vk_physical_devices)) < 0)
         goto done;
 
-    if (!IsEqualGUID(&adapter_info->driver_uuid, &GUID_NULL) && pfn_vkGetPhysicalDeviceProperties2
+    if (pfn_vkGetPhysicalDeviceProperties2
             && check_vk_instance_extension(vk_instance, pfn_vkGetInstanceProcAddr,
                     VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME))
     {
-        TRACE("Matching adapters by UUIDs.\n");
+        match_uuid = !IsEqualGUID(&adapter_info->driver_uuid, &GUID_NULL);
+        TRACE("Matching adapters by %s.\n", match_uuid ? "UUIDs" : "LUIDs");
 
         for (i = 0; i < count; ++i)
         {
@@ -205,8 +234,10 @@ static VkPhysicalDevice d3d12_get_vk_physical_device(struct vkd3d_instance *inst
 
             pfn_vkGetPhysicalDeviceProperties2(vk_physical_devices[i], &properties2);
 
-            if (!memcmp(id_properties.driverUUID, &adapter_info->driver_uuid, VK_UUID_SIZE)
-                    && !memcmp(id_properties.deviceUUID, &adapter_info->device_uuid, VK_UUID_SIZE))
+            if (match_uuid ? !memcmp(id_properties.driverUUID, &adapter_info->driver_uuid, VK_UUID_SIZE)
+                    && !memcmp(id_properties.deviceUUID, &adapter_info->device_uuid, VK_UUID_SIZE)
+                    : id_properties.deviceLUIDValid
+                    && !memcmp(id_properties.deviceLUID, &adapter_info->luid, VK_LUID_SIZE))
             {
                 vk_physical_device = vk_physical_devices[i];
                 break;
@@ -247,7 +278,7 @@ HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_fe
     struct vkd3d_device_create_info device_create_info;
     struct wine_dxgi_adapter_info adapter_info;
     struct vkd3d_instance *instance;
-    IWineDXGIAdapter *wine_adapter;
+    IDXGIAdapter *dxgi_adapter;
     HRESULT hr;
 
     static const char * const instance_extensions[] =
@@ -279,10 +310,10 @@ HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_fe
         return E_FAIL;
     }
 
-    if (FAILED(hr = d3d12_get_adapter(&wine_adapter, adapter)))
+    if (FAILED(hr = d3d12_get_adapter(&dxgi_adapter, adapter)))
         return hr;
 
-    if (FAILED(hr = IWineDXGIAdapter_get_adapter_info(wine_adapter, &adapter_info)))
+    if (FAILED(hr = d3d12_get_adapter_info(dxgi_adapter, &adapter_info)))
     {
         WARN("Failed to get adapter info, hr %#lx.\n", hr);
         goto done;
@@ -317,15 +348,17 @@ HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_fe
     device_create_info.vk_physical_device = d3d12_get_vk_physical_device(instance, pfn_vkGetInstanceProcAddr, &adapter_info);
     device_create_info.device_extensions = device_extensions;
     device_create_info.device_extension_count = ARRAY_SIZE(device_extensions);
-    device_create_info.parent = (IUnknown *)wine_adapter;
+    device_create_info.parent = (IUnknown *)dxgi_adapter;
     device_create_info.adapter_luid = adapter_info.luid;
+
+    vkd3d_set_queue_interface_callback(d3d12_command_queue_query_interface);
 
     hr = vkd3d_create_device(&device_create_info, iid, device);
 
     vkd3d_instance_decref(instance);
 
 done:
-    IWineDXGIAdapter_Release(wine_adapter);
+    IDXGIAdapter_Release(dxgi_adapter);
     return hr;
 }
 
