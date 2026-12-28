@@ -2891,7 +2891,9 @@ NTSTATUS WINAPI wow64_NtUserGetPointerInfoList( UINT *args )
         return FALSE;
     }
 
+    info64.info.pointerType = 0;
     if (!(ret = NtUserGetPointerInfoList( id, type, unk0, unk1, size64, entry_count, pointer_count, &info64 ))) return FALSE;
+    if (!info64.info.pointerType) return ret; /* nothing returned, only the available count was requested */
 
     switch (type)
     {
@@ -2901,6 +2903,14 @@ NTSTATUS WINAPI wow64_NtUserGetPointerInfoList( UINT *args )
     case PT_TOUCH: pointer_touch_info_64to32( pointer_info, &info64.touch ); break;
     }
     return ret;
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerType( UINT *args )
+{
+    UINT id = get_ulong( &args );
+    POINTER_INPUT_TYPE *type = get_ptr( &args );
+
+    return NtUserGetPointerType( id, type );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetPriorityClipboardFormat( UINT *args )

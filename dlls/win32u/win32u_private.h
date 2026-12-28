@@ -112,6 +112,8 @@ extern BOOL get_clip_cursor( RECT *rect, UINT dpi, MONITOR_DPI_TYPE type );
 extern BOOL process_wine_clipcursor( HWND hwnd, UINT flags, BOOL reset );
 extern BOOL clip_fullscreen_window( HWND hwnd, BOOL reset );
 extern USHORT map_scan_to_kbd_vkey( USHORT scan, HKL layout );
+extern void destroy_thread_pointers(void);
+extern void update_pointer_from_msg( POINTER_INPUT_TYPE type, const MSG *msg, POINTER_BUTTON_CHANGE_TYPE change );
 
 /* menu.c */
 extern HMENU create_menu( BOOL is_popup );

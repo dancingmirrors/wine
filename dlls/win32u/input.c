@@ -2630,14 +2630,139 @@ BOOL clip_fullscreen_window( HWND hwnd, BOOL reset )
     return ret;
 }
 
+struct pointer
+{
+    struct list  entry;
+    BOOL         gone;    /* the pointer has left, its entry can be reused */
+    POINTER_INFO info;    /* last frame of the pointer */
+};
+
+static struct list *get_known_pointers(void)
+{
+    struct list *pointers = &get_user_thread_info()->known_pointers;
+    if (!pointers->next) list_init( pointers );
+    return pointers;
+}
+
+static struct pointer *find_pointer( UINT32 id )
+{
+    struct pointer *pointer;
+
+    LIST_FOR_EACH_ENTRY( pointer, get_known_pointers(), struct pointer, entry )
+        if (pointer->info.pointerId == id) return pointer;
+
+    return NULL;
+}
+
+static struct pointer *create_pointer(void)
+{
+    struct list *pointers = get_known_pointers();
+    struct pointer *pointer;
+
+    /* every touch contact gets a new id, reuse the entries instead of keeping them all */
+    LIST_FOR_EACH_ENTRY( pointer, pointers, struct pointer, entry )
+        if (pointer->gone) return pointer;
+
+    if (!(pointer = calloc( 1, sizeof(*pointer) ))) return NULL;
+    list_add_tail( pointers, &pointer->entry );
+    return pointer;
+}
+
+void destroy_thread_pointers(void)
+{
+    struct pointer *pointer, *next;
+
+    LIST_FOR_EACH_ENTRY_SAFE( pointer, next, get_known_pointers(), struct pointer, entry )
+    {
+        list_remove( &pointer->entry );
+        free( pointer );
+    }
+}
+
+/***********************************************************************
+ *          update_pointer_from_msg
+ *
+ * Remember the last frame of a pointer in the current thread, from its WM_POINTER* message.
+ */
+void update_pointer_from_msg( POINTER_INPUT_TYPE type, const MSG *msg, POINTER_BUTTON_CHANGE_TYPE change )
+{
+    static LONG last_frame;
+
+    UINT32 id = GET_POINTERID_WPARAM( msg->wParam );
+    struct pointer *pointer;
+    LARGE_INTEGER counter;
+    POINTER_INFO *info;
+
+    if (!(pointer = find_pointer( id )) && !(pointer = create_pointer())) return;
+    pointer->gone = msg->message == WM_POINTERLEAVE;
+
+    NtQueryPerformanceCounter( &counter, NULL );
+
+    info = &pointer->info;
+    memset( info, 0, sizeof(*info) );
+    info->pointerType = type;
+    info->pointerId = id;
+    info->frameId = InterlockedIncrement( &last_frame );
+    info->pointerFlags = HIWORD( msg->wParam );
+    switch (msg->message)
+    {
+    case WM_POINTERDOWN:   info->pointerFlags |= POINTER_FLAG_DOWN; break;
+    case WM_POINTERUPDATE: info->pointerFlags |= POINTER_FLAG_UPDATE; break;
+    case WM_POINTERUP:     info->pointerFlags |= POINTER_FLAG_UP; break;
+    case WM_POINTERWHEEL:  info->pointerFlags |= POINTER_FLAG_WHEEL; break;
+    case WM_POINTERHWHEEL: info->pointerFlags |= POINTER_FLAG_HWHEEL; break;
+    }
+    info->sourceDevice = INVALID_HANDLE_VALUE;
+    info->hwndTarget = msg->hwnd;
+    info->ptPixelLocation.x = (short)LOWORD( msg->lParam );
+    info->ptPixelLocation.y = (short)HIWORD( msg->lParam );
+    info->ptPixelLocationRaw = info->ptPixelLocation;
+    /* FIXME: should be in HIMETRIC units */
+    info->ptHimetricLocation = info->ptHimetricLocationRaw = info->ptPixelLocation;
+    info->dwTime = msg->time;
+    info->historyCount = 1;
+    info->PerformanceCount = counter.QuadPart;
+    info->ButtonChangeType = change;
+
+    TRACE( "id %u, type %#x, frame %u, flags %#x, pos %s\n", id, (int)type, info->frameId,
+           info->pointerFlags, wine_dbgstr_point( &info->ptPixelLocation ) );
+}
+
+/**********************************************************************
+ *       NtUserGetPointerType    (win32u.@)
+ */
+BOOL WINAPI NtUserGetPointerType( UINT32 id, POINTER_INPUT_TYPE *type )
+{
+    struct pointer *pointer;
+
+    TRACE( "id %u, type %p\n", id, type );
+
+    if (type && (pointer = find_pointer( id )))
+    {
+        *type = pointer->info.pointerType;
+        return TRUE;
+    }
+
+    /* id 1 is the mouse, even if it isn't sending any pointer messages */
+    if (type && id == 1)
+    {
+        *type = PT_MOUSE;
+        return TRUE;
+    }
+
+    RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+
 /**********************************************************************
  *       NtUserGetPointerInfoList    (win32u.@)
  */
 BOOL WINAPI NtUserGetPointerInfoList( UINT32 id, POINTER_INPUT_TYPE type, UINT_PTR unk0, UINT_PTR unk1, SIZE_T size,
                                       UINT32 *entry_count, UINT32 *pointer_count, void *pointer_info )
 {
-    const POINTER_INFO *frame = &get_user_thread_info()->mouse_frame;
+    struct pointer *pointer;
     SIZE_T target_size = 0;
+    BOOL has_room;
 
     TRACE( "id %#x, type %#x, unk0 %#zx, unk1 %#zx, size %#zx, entry_count %p, pointer_count %p, pointer_info %p\n",
            id, (int)type, (size_t)unk0, (size_t)unk1, (size_t)size, entry_count, pointer_count, pointer_info );
@@ -2652,20 +2777,33 @@ BOOL WINAPI NtUserGetPointerInfoList( UINT32 id, POINTER_INPUT_TYPE type, UINT_P
     case PT_TOUCH: target_size = sizeof(POINTER_TOUCH_INFO); break;
     }
 
-    /* only the mouse pointer is supported, and only if EnableMouseInPointer is enabled */
-    if (type == PT_MOUSE || size != target_size || !frame->frameId || id != frame->pointerId)
+    /* the mouse is only a known pointer if EnableMouseInPointer is enabled */
+    if (type == PT_MOUSE || size != target_size || !(pointer = find_pointer( id )))
     {
         RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
 
-    if (type != PT_POINTER) FIXME( "pointer type %#x not implemented\n", (int)type );
+    if (type != PT_POINTER && type != PT_TOUCH) FIXME( "pointer type %#x not implemented\n", (int)type );
 
+    /* callers may pass an empty buffer to query the available count */
+    has_room = *entry_count && *pointer_count;
     *entry_count = 1;
     *pointer_count = 1;
+    if (!has_room) return TRUE;
 
     memset( pointer_info, 0, size );
-    *(POINTER_INFO *)pointer_info = *frame;
+    *(POINTER_INFO *)pointer_info = pointer->info;
+
+    if (type == PT_TOUCH)
+    {
+        POINTER_TOUCH_INFO *touch = pointer_info;
+        POINT pos = pointer->info.ptPixelLocation;
+
+        /* no contact area, orientation or pressure, use the documented defaults */
+        SetRect( &touch->rcContact, pos.x, pos.y, pos.x, pos.y );
+        touch->rcContactRaw = touch->rcContact;
+    }
     return TRUE;
 }
 

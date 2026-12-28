@@ -1072,7 +1072,7 @@
 @ stdcall -syscall NtUserGetPointerInfoList(long long long long long ptr ptr ptr)
 @ stub NtUserGetPointerInputTransform
 @ stub NtUserGetPointerProprietaryId
-@ stub NtUserGetPointerType
+@ stdcall -syscall NtUserGetPointerType(long ptr)
 @ stub NtUserGetPrecisionTouchPadConfiguration
 @ stdcall -syscall NtUserGetPriorityClipboardFormat(ptr long)
 @ stub NtUserGetProcessDefaultLayout

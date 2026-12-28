@@ -2350,6 +2350,18 @@ static void send_parent_notify( HWND hwnd, WORD event, WORD idChild, POINT pt )
     }
 }
 
+static POINTER_INPUT_TYPE pointer_type_from_hw( const struct hw_msg_source *source )
+{
+    switch (source->origin)
+    {
+    case IMDT_PEN: return PT_PEN;
+    case IMDT_MOUSE: return PT_MOUSE;
+    case IMDT_TOUCH: return PT_TOUCH;
+    case IMDT_TOUCHPAD: return PT_TOUCHPAD;
+    default: return PT_POINTER;
+    }
+}
+
 /***********************************************************************
  *          process_pointer_message
  *
@@ -2357,6 +2369,7 @@ static void send_parent_notify( HWND hwnd, WORD event, WORD idChild, POINT pt )
  */
 static BOOL process_pointer_message( MSG *msg, UINT hw_id, const struct hardware_msg_data *msg_data )
 {
+    update_pointer_from_msg( pointer_type_from_hw( &msg_data->source ), msg, POINTER_CHANGE_NONE );
     msg->pt = point_phys_to_win_dpi( msg->hwnd, msg->pt );
     return TRUE;
 }
@@ -2489,36 +2502,6 @@ static POINTER_BUTTON_CHANGE_TYPE pointer_button_change_from_msg( const MSG *msg
     }
 }
 
-/* remember the last mouse pointer frame of the current thread, for GetPointerInfo */
-static void update_mouse_frame( const MSG *msg, UINT message, WORD flags )
-{
-    POINTER_INFO *info = &get_user_thread_info()->mouse_frame;
-    LARGE_INTEGER counter;
-
-    NtQueryPerformanceCounter( &counter, NULL );
-
-    info->pointerType = PT_MOUSE;
-    info->pointerId = 1;
-    info->frameId++;
-    info->pointerFlags = flags;
-    switch (message)
-    {
-    case WM_POINTERDOWN:   info->pointerFlags |= POINTER_FLAG_DOWN; break;
-    case WM_POINTERUPDATE: info->pointerFlags |= POINTER_FLAG_UPDATE; break;
-    case WM_POINTERUP:     info->pointerFlags |= POINTER_FLAG_UP; break;
-    case WM_POINTERWHEEL:  info->pointerFlags |= POINTER_FLAG_WHEEL; break;
-    case WM_POINTERHWHEEL: info->pointerFlags |= POINTER_FLAG_HWHEEL; break;
-    }
-    info->sourceDevice = INVALID_HANDLE_VALUE;
-    info->hwndTarget = msg->hwnd;
-    info->ptPixelLocation = info->ptPixelLocationRaw = msg->pt;
-    info->ptHimetricLocation = info->ptHimetricLocationRaw = msg->pt; /* FIXME: should be in HIMETRIC units */
-    info->dwTime = msg->time;
-    info->historyCount = 1;
-    info->PerformanceCount = counter.QuadPart;
-    info->ButtonChangeType = pointer_button_change_from_msg( msg );
-}
-
 /***********************************************************************
  *          process_mouse_message
  *
@@ -2573,7 +2556,7 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
 
     if ((extra_info & 0xffffff00) != 0xff515700 && is_mouse_in_pointer_enabled( msg->hwnd ))
     {
-        WORD flags = POINTER_MESSAGE_FLAG_INRANGE, frame_flags, pointer_button_flags;
+        WORD flags = POINTER_MESSAGE_FLAG_INRANGE, pointer_button_flags;
         DWORD message = 0;
 
         pointer_button_flags = pointer_buttons_from_mouse_buttons( LOWORD( msg->wParam ));
@@ -2616,14 +2599,25 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
             break;
         }
 
-        frame_flags = flags;
-        /* wheel messages have the wheel delta instead of the pointer flags */
-        if (message == WM_POINTERWHEEL || message == WM_POINTERHWHEEL) flags = HIWORD( msg->wParam );
-
         if (message)
         {
-            update_mouse_frame( msg, message, frame_flags );
-            send_message( msg->hwnd, message, MAKELONG( 1, flags ), MAKELONG( msg->pt.x, msg->pt.y ) );
+            MSG pointer_msg =
+            {
+                .hwnd = msg->hwnd,
+                .message = message,
+                .wParam = MAKELONG( 1, flags ),
+                .lParam = MAKELONG( msg->pt.x, msg->pt.y ),
+                .time = msg->time,
+                .pt = msg->pt,
+            };
+
+            update_pointer_from_msg( PT_MOUSE, &pointer_msg, pointer_button_change_from_msg( msg ) );
+
+            /* wheel messages have the wheel delta instead of the pointer flags */
+            if (message == WM_POINTERWHEEL || message == WM_POINTERHWHEEL)
+                pointer_msg.wParam = MAKELONG( 1, HIWORD( msg->wParam ) );
+
+            send_message( msg->hwnd, message, pointer_msg.wParam, pointer_msg.lParam );
         }
     }
 
