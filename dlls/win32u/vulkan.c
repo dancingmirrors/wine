@@ -1065,7 +1065,10 @@ static VkResult win32u_vkAllocateMemory( VkDevice client_device, const VkMemoryA
             HANDLE shared = import_win32->handle;
             if (import_win32->name && !(shared = open_shared_resource_from_name( import_win32->name ))) break;
             memory->local = d3dkmt_open_resource( 0, shared, &memory->mutex, &memory->sync );
-            if (shared && shared != import_win32->handle) NtClose( shared );
+            /* keep a handle, DXVK calls vkGetMemoryWin32HandleKHR on imported memory too */
+            if (shared != import_win32->handle) memory->shared = shared;
+            else if (memory->local) NtDuplicateObject( NtCurrentProcess(), shared, NtCurrentProcess(), &memory->shared,
+                                                       0, 0, DUPLICATE_SAME_ATTRIBUTES | DUPLICATE_SAME_ACCESS );
             break;
         }
         default:
@@ -1128,7 +1131,11 @@ static VkResult win32u_vkAllocateMemory( VkDevice client_device, const VkMemoryA
 
             if (!memory->local) goto failed;
         }
-        if (nt_shared && !(memory->shared = create_shared_resource_handle( memory->local, &export_win32 ))) goto failed;
+        if (nt_shared)
+        {
+            if (memory->shared) NtClose( memory->shared );
+            if (!(memory->shared = create_shared_resource_handle( memory->local, &export_win32 ))) goto failed;
+        }
     }
 
     vulkan_object_init( &memory->obj.obj, host_device_memory );
@@ -1148,6 +1155,7 @@ failed:
         NtFreeVirtualMemory( GetCurrentProcess(), &mapping, &alloc_size, MEM_RELEASE );
     }
     if (memory->semaphore) device->p_vkDestroySemaphore( device->host.device, memory->semaphore, NULL );
+    if (memory->shared) NtClose( memory->shared );
     d3dkmt_destroy_resource( memory->local );
     d3dkmt_destroy_mutex( memory->mutex );
     d3dkmt_destroy_sync( memory->sync );
