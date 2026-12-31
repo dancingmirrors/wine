@@ -2273,6 +2273,58 @@ static void test_offset_in_overlapped_structure(void)
     ok( ret, "DeleteFileA error %ld\n", GetLastError());
 }
 
+static void test_LockFileEx_completion(void)
+{
+    OVERLAPPED ovl = {0}, ovl2 = {0}, *povl;
+    HANDLE handle, handle2, port;
+    ULONG_PTR key;
+    DWORD size;
+    BOOL ret;
+
+    handle = CreateFileA( filename, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          NULL, CREATE_ALWAYS, FILE_FLAG_OVERLAPPED, 0 );
+    ok( handle != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+    handle2 = CreateFileA( filename, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0 );
+    ok( handle2 != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+    port = CreateIoCompletionPort( handle, NULL, 0xdeadbeef, 0 );
+    ok( port != NULL, "got error %lu\n", GetLastError() );
+
+    ret = LockFileEx( handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 100, 0, &ovl );
+    ok( ret || GetLastError() == ERROR_IO_PENDING, "got error %lu\n", GetLastError() );
+
+    size = 0xdeadbeef;
+    key = 0;
+    povl = NULL;
+    ret = GetQueuedCompletionStatus( port, &size, &key, &povl, 1000 );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ok( !size, "got size %lu\n", size );
+    ok( key == 0xdeadbeef, "got key %Ix\n", key );
+    ok( povl == &ovl, "got overlapped %p, expected %p\n", povl, &ovl );
+
+    /* no completion if the low bit of the event is set */
+    ovl2.Offset = 200;
+    ovl2.hEvent = (HANDLE)((ULONG_PTR)CreateEventA( NULL, TRUE, FALSE, NULL ) | 1);
+    ret = LockFileEx( handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 100, 0, &ovl2 );
+    ok( ret || GetLastError() == ERROR_IO_PENDING, "got error %lu\n", GetLastError() );
+    ret = GetQueuedCompletionStatus( port, &size, &key, &povl, 100 );
+    ok( !ret && GetLastError() == WAIT_TIMEOUT, "got ret %d, error %lu\n", ret, GetLastError() );
+    CloseHandle( (HANDLE)((ULONG_PTR)ovl2.hEvent & ~1) );
+
+    /* or if the file isn't associated with a port */
+    ovl2.Offset = 400;
+    ovl2.hEvent = 0;
+    ret = LockFileEx( handle2, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 100, 0, &ovl2 );
+    ok( ret || GetLastError() == ERROR_IO_PENDING, "got error %lu\n", GetLastError() );
+    ret = GetQueuedCompletionStatus( port, &size, &key, &povl, 100 );
+    ok( !ret && GetLastError() == WAIT_TIMEOUT, "got ret %d, error %lu\n", ret, GetLastError() );
+
+    CloseHandle( port );
+    CloseHandle( handle2 );
+    CloseHandle( handle );
+    DeleteFileA( filename );
+}
+
 static void test_LockFile(void)
 {
     HANDLE handle, handle2;
@@ -6334,6 +6386,7 @@ START_TEST(file)
     test_FindFirstFileExA(FindExInfoStandard, FindExSearchLimitToDirectories, FIND_FIRST_EX_LARGE_FETCH);
     test_FindFirstFileExA(FindExInfoBasic, FindExSearchLimitToDirectories, 0);
     test_LockFile();
+    test_LockFileEx_completion();
     test_file_sharing();
     test_offset_in_overlapped_structure();
     test_MapFile();
