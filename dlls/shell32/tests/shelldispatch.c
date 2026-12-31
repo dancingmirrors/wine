@@ -1008,9 +1008,6 @@ static void test_ShellWindows(void)
     hr = CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
         &IID_IShellWindows, (void**)&shellwindows);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    /* TODO: remove when explorer startup with clean prefix is fixed */
-    if (hr != S_OK)
-        return;
 
     hr = IShellWindows_Register(shellwindows, NULL, 0, SWC_EXPLORER, NULL);
     ok(hr == HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER), "got 0x%08lx\n", hr);

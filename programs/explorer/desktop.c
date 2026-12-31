@@ -40,6 +40,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define DESKTOP_CLASS_ATOM ((LPCWSTR)MAKEINTATOM(32769))
 #define DESKTOP_ALL_ACCESS 0x01ff
 
+/* private message for the desktop window */
+#define WM_DESKTOP_INIT_SHELL (WM_USER + 1)
+
 static const WCHAR default_driver[] = L"mac,x11,wayland";
 
 static BOOL using_root = TRUE;
@@ -204,8 +207,7 @@ static inline struct shellbrowserwindow *impl_from_IShellBrowser(IShellBrowser *
     return CONTAINING_RECORD(iface, struct shellbrowserwindow, IShellBrowser_iface);
 }
 
-static void shellwindows_init(void);
-static void desktopshellbrowserwindow_init(void);
+static void shell_init(void);
 
 static RECT get_icon_rect( unsigned int index )
 {
@@ -848,6 +850,10 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
             EndPaint( hwnd, &ps );
         }
         return 0;
+
+    case WM_DESKTOP_INIT_SHELL:
+        shell_init();
+        return 0;
     }
 
     return desktop_orig_wndproc( hwnd, message, wp, lp );
@@ -1198,6 +1204,37 @@ static void set_shell_window( HWND hwnd )
     SetShellWindow( hwnd );
 }
 
+static void CALLBACK wineboot_done_callback( void *hwnd, BOOLEAN timeout )
+{
+    PostMessageW( hwnd, WM_DESKTOP_INIT_SHELL, 0, 0 );
+}
+
+/* When creating a prefix the desktop is started before anything has been installed in it. The shell
+ * folders, the IServiceProvider proxy and the RpcSs service needed by the shell objects don't exist
+ * yet, so wait for wineboot to be done before initializing them. */
+static BOOL defer_shell_init( HWND hwnd )
+{
+    UNICODE_STRING name = RTL_CONSTANT_STRING( L"\\KernelObjects\\__wineboot_event" );
+    OBJECT_ATTRIBUTES attr;
+    HANDLE event, wait;
+    HKEY key;
+
+    if (!RegOpenKeyExW( HKEY_LOCAL_MACHINE,
+                        L"Software\\Classes\\Interface\\{6D5140C1-7436-11CE-8034-00AA006009FA}\\ProxyStubClsid32",
+                        0, KEY_READ, &key ))
+    {
+        RegCloseKey( key );
+        return FALSE;
+    }
+
+    InitializeObjectAttributes( &attr, &name, 0, 0, NULL );
+    if (NtOpenEvent( &event, SYNCHRONIZE, &attr )) return FALSE;
+    if (RegisterWaitForSingleObject( &wait, event, wineboot_done_callback, hwnd, INFINITE, WT_EXECUTEONLYONCE ))
+        return TRUE;
+    CloseHandle( event );
+    return FALSE;
+}
+
 /* main desktop management function */
 void manage_desktop( WCHAR *arg )
 {
@@ -1321,16 +1358,16 @@ void manage_desktop( WCHAR *arg )
         }
     }
 
-    desktopshellbrowserwindow_init();
-    shellwindows_init();
-
-    /* Ideally we would set the window of an IShellView here, but we never
-       actually create one, so the desktop window itself will have to do. */
-    set_shell_window( hwnd );
-
-    /* run the desktop message loop */
+    /* there's no desktop window if another explorer process was faster at creating it */
     if (hwnd)
     {
+        if (!defer_shell_init( hwnd )) shell_init();
+
+        /* Ideally we would set the window of an IShellView here, but we never
+           actually create one, so the desktop window itself will have to do. */
+        set_shell_window( hwnd );
+
+        /* run the desktop message loop */
         TRACE( "desktop message loop starting on hwnd %p\n", hwnd );
         while (GetMessageW( &msg, 0, 0, 0 )) DispatchMessageW( &msg );
         TRACE( "desktop message loop exiting for hwnd %p\n", hwnd );
@@ -2582,4 +2619,14 @@ static void shellwindows_init(void)
 
     if (FAILED(hr))
         WARN("Failed to register ShellWindows object: %08lx\n", hr);
+}
+
+static void shell_init(void)
+{
+    static BOOL initialized;
+
+    if (initialized) return;
+    initialized = TRUE;
+    desktopshellbrowserwindow_init();
+    shellwindows_init();
 }
