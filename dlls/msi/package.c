@@ -1721,8 +1721,9 @@ static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
     case INSTALLMESSAGE_COMMONDATA:
         switch (MSI_RecordGetInteger(record, 1))
         {
-        case 0:
-        case 1:
+        case 0: /* language and codepage */
+        case 1: /* caption */
+        case 2: /* cancel button state, the built-in progress dialog that has one isn't implemented */
             /* do nothing */
             return 0;
         default:
