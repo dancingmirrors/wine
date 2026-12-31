@@ -90,6 +90,8 @@ extern void locale_init(void);
 extern void init_user_process_params(void);
 extern void get_resource_lcids( LANGID *user, LANGID *user_neutral, LANGID *system );
 
+extern BOOL is_prefix_bootstrap;
+
 /* module handling */
 extern FARPROC RELAY_GetProcAddress( HMODULE module, const IMAGE_EXPORT_DIRECTORY *exports,
                                      DWORD exp_size, FARPROC proc, DWORD ordinal, const WCHAR *user );
