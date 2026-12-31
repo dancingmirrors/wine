@@ -1611,7 +1611,11 @@ static BOOL send_erase( HWND hwnd, UINT flags, HRGN client_rgn,
             {
                 /* don't erase if the clip box is empty */
                 if (type != NULLREGION)
-                    need_erase = !send_message( hwnd, WM_ERASEBKGND, (WPARAM)hdc, 0 );
+                {
+                    /* the DC is only valid in this process, let the owner of the window erase it later */
+                    if (!is_current_process_window( hwnd )) need_erase = TRUE;
+                    else need_erase = !send_message( hwnd, WM_ERASEBKGND, (WPARAM)hdc, 0 );
+                }
             }
             if (!hdc_ret) release_dc( hwnd, hdc, TRUE );
         }
