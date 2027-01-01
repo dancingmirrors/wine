@@ -1736,7 +1736,23 @@ BOOL WINAPI SetWindowDisplayAffinity(HWND hwnd, DWORD affinity)
  */
 BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd, void *data)
 {
-    FIXME("(%p, %p): stub\n", hwnd, data);
+    /* undocumented WINDOWCOMPOSITIONATTRIBDATA */
+    const struct
+    {
+        DWORD attribute;
+        void *data;
+        SIZE_T size;
+    } *attrib_data = data;
+
+    TRACE("(%p, %p)\n", hwnd, data);
+
+    if (attrib_data && attrib_data->attribute == 26 /* WCA_USEDARKMODECOLORS */)
+    {
+        /* only a hint for how to draw the title bar */
+        return TRUE;
+    }
+
+    FIXME("(%p, %p): attribute %lu not implemented\n", hwnd, data, attrib_data ? attrib_data->attribute : 0);
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
 }

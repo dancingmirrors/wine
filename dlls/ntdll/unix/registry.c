@@ -879,7 +879,10 @@ NTSTATUS WINAPI NtNotifyChangeMultipleKeys( HANDLE key, ULONG count, OBJECT_ATTR
            (int)filter, async, buffer, (int)length, subtree );
 
     if (count || attr || apc || apc_context || buffer || length)
-        FIXME( "Unimplemented optional parameter\n" );
+    {
+        static int once;
+        if (!once++) FIXME( "Unimplemented optional parameter\n" );
+    }
 
     if (!async)
     {

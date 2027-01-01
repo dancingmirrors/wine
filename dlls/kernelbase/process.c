@@ -1003,9 +1003,24 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetPriorityClass( HANDLE process )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH GetProcessGroupAffinity( HANDLE process, USHORT *count, USHORT *array )
 {
-    FIXME( "(%p,%p,%p): stub\n", process, count, array );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
+    PROCESS_BASIC_INFORMATION info;
+    USHORT size;
+
+    TRACE( "(%p,%p,%p)\n", process, count, array );
+
+    if (!set_ntstatus( NtQueryInformationProcess( process, ProcessBasicInformation, &info, sizeof(info), NULL )))
+        return FALSE;
+
+    /* ntdll reports all processors in a single group */
+    size = *count;
+    *count = 1;
+    if (!size)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return FALSE;
+    }
+    array[0] = 0;
+    return TRUE;
 }
 
 

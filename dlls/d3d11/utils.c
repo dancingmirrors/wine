@@ -320,7 +320,8 @@ DXGI_FORMAT dxgi_format_from_wined3dformat(enum wined3d_format_id format)
     }
 }
 
-enum wined3d_format_id wined3dformat_from_dxgi_format(DXGI_FORMAT format)
+/* Returns WINED3DFMT_UNKNOWN for formats that wined3d has no equivalent for. */
+enum wined3d_format_id wined3dformat_lookup_dxgi_format(DXGI_FORMAT format)
 {
     switch(format)
     {
@@ -427,10 +428,18 @@ enum wined3d_format_id wined3dformat_from_dxgi_format(DXGI_FORMAT format)
         case DXGI_FORMAT_NV12: return WINED3DFMT_NV12_PLANAR;
         case DXGI_FORMAT_YUY2: return WINED3DFMT_YUY2;
         case DXGI_FORMAT_B4G4R4A4_UNORM: return WINED3DFMT_B4G4R4A4_UNORM;
-        default:
-            FIXME("Unhandled DXGI_FORMAT %#x.\n", format);
-            return WINED3DFMT_UNKNOWN;
+        default: return WINED3DFMT_UNKNOWN;
     }
+}
+
+enum wined3d_format_id wined3dformat_from_dxgi_format(DXGI_FORMAT format)
+{
+    enum wined3d_format_id wined3d_format = wined3dformat_lookup_dxgi_format(format);
+
+    if (format != DXGI_FORMAT_UNKNOWN && wined3d_format == WINED3DFMT_UNKNOWN)
+        FIXME("Unhandled DXGI_FORMAT %#x.\n", format);
+
+    return wined3d_format;
 }
 
 unsigned int wined3d_getdata_flags_from_d3d11_async_getdata_flags(unsigned int d3d11_flags)

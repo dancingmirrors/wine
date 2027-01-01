@@ -1259,7 +1259,8 @@ BOOL WINAPI ThemeHooksRemove(void)
  */
 void WINAPI RefreshImmersiveColorPolicyState(void)
 {
-    FIXME("stub\n");
+    /* Nothing to refresh, the policy is read from the registry when needed. */
+    TRACE("\n");
 }
 
 /**********************************************************************
@@ -1296,24 +1297,36 @@ BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
     return !light_theme;
 }
 
+static const WCHAR dark_mode_prop[] = L"__wine_uxtheme_allow_dark_mode";
+
 /**********************************************************************
  *      AllowDarkModeForWindow                          (UXTHEME.133)
  *
  */
 BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
 {
-    FIXME("%p %d: stub\n", hwnd, allow);
+    TRACE("%p %d\n", hwnd, allow);
+
+    /* There is no dark theme that this could apply to, but IsDarkModeAllowedForWindow() should
+     * return it. */
+    if (allow) SetPropW(hwnd, dark_mode_prop, (HANDLE)1);
+    else RemovePropW(hwnd, dark_mode_prop);
     return FALSE;
 }
 
 /**********************************************************************
  *      SetPreferredAppMode                             (UXTHEME.135)
  *
+ * RETURNS
+ *     The previous mode.
  */
 int WINAPI SetPreferredAppMode(int app_mode)
 {
-    FIXME("%d: stub\n", app_mode);
-    return 0;
+    static LONG current_mode;
+
+    TRACE("%d\n", app_mode);
+
+    return InterlockedExchange(&current_mode, app_mode);
 }
 
 /**********************************************************************
@@ -1322,7 +1335,8 @@ int WINAPI SetPreferredAppMode(int app_mode)
  */
 void WINAPI FlushMenuThemes(void)
 {
-    FIXME("stub\n");
+    /* Menu themes aren't cached. */
+    TRACE("\n");
 }
 
 /**********************************************************************
@@ -1331,6 +1345,7 @@ void WINAPI FlushMenuThemes(void)
  */
 BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
 {
-    FIXME("%p: stub\n", hwnd);
-    return FALSE;
+    TRACE("%p\n", hwnd);
+
+    return GetPropW(hwnd, dark_mode_prop) != NULL;
 }

@@ -715,7 +715,10 @@ BOOL WINAPI IsTouchWindow( HWND hwnd, ULONG *flags )
  */
 BOOL WINAPI RegisterTouchWindow( HWND hwnd, ULONG flags )
 {
-    FIXME( "hwnd %p, flags %#lx stub!\n", hwnd, flags );
+    static int once;
+
+    if (!once++) FIXME( "hwnd %p, flags %#lx stub!\n", hwnd, flags );
+    else TRACE( "hwnd %p, flags %#lx stub!\n", hwnd, flags );
     return TRUE;
 }
 

@@ -883,8 +883,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetWaitableTimerEx( HANDLE handle, const LARGE_INT
                                                   REASON_CONTEXT *context, ULONG tolerabledelay )
 {
     static int once;
-    if (!once++) FIXME( "(%p, %p, %ld, %p, %p, %p, %ld) semi-stub\n",
-                        handle, when, period, callback, arg, context, tolerabledelay );
+
+    TRACE( "(%p, %p, %ld, %p, %p, %p, %ld)\n", handle, when, period, callback, arg, context, tolerabledelay );
+
+    /* being more precise than requested is fine, so the tolerable delay can be ignored */
+    if (context && !once++) FIXME( "Ignoring reason context %p\n", context );
 
     return SetWaitableTimer( handle, when, period, callback, arg, FALSE );
 }

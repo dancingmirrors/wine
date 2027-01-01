@@ -114,7 +114,22 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attr
 {
     static BOOL once;
 
-    if (!once++) FIXME("(%p, %lx, %p, %lx) stub\n", hwnd, attributenum, attribute, size);
+    TRACE("(%p, %lx, %p, %lx)\n", hwnd, attributenum, attribute, size);
+
+    switch (attributenum)
+    {
+    case DWMWA_USE_IMMERSIVE_DARK_MODE:
+    case DWMWA_WINDOW_CORNER_PREFERENCE:
+    case DWMWA_BORDER_COLOR:
+    case DWMWA_CAPTION_COLOR:
+    case DWMWA_TEXT_COLOR:
+        /* These only change how the title bar and border look, which is up to the window manager. */
+        break;
+
+    default:
+        if (!once++) FIXME("(%p, %lx, %p, %lx) stub\n", hwnd, attributenum, attribute, size);
+        break;
+    }
 
     return S_OK;
 }

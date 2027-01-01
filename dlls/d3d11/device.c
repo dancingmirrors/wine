@@ -3995,14 +3995,15 @@ static void STDMETHODCALLTYPE d3d11_multithread_Leave(ID3D11Multithread *iface)
 static BOOL STDMETHODCALLTYPE d3d11_multithread_SetMultithreadProtected(
         ID3D11Multithread *iface, BOOL enable)
 {
-    FIXME("iface %p, enable %#x stub!\n", iface, enable);
+    TRACE("iface %p, enable %#x.\n", iface, enable);
 
+    /* wined3d always takes its lock, so the device can't be unprotected. */
     return TRUE;
 }
 
 static BOOL STDMETHODCALLTYPE d3d11_multithread_GetMultithreadProtected(ID3D11Multithread *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    TRACE("iface %p.\n", iface);
 
     return TRUE;
 }
@@ -4842,11 +4843,16 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFormatSupport(ID3D11Device5 *
         {WINED3D_RTYPE_TEXTURE_2D, WINED3D_BIND_SHADER_RESOURCE, WINED3DUSAGE_QUERY_GENMIPMAP, D3D11_FORMAT_SUPPORT_MIP_AUTOGEN},
         {WINED3D_RTYPE_TEXTURE_2D, WINED3D_BIND_RENDER_TARGET, WINED3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, D3D11_FORMAT_SUPPORT_BLENDABLE},
     };
+    static int once;
     HRESULT hr;
 
-    FIXME("iface %p, format %u, format_support %p partial-stub!\n", iface, format, format_support);
+    TRACE("iface %p, format %s, format_support %p.\n", iface, debug_dxgi_format(format), format_support);
 
-    wined3d_format = wined3dformat_from_dxgi_format(format);
+    if (!once++)
+        FIXME("Not reporting stream output, display, cast and video support.\n");
+
+    /* Applications enumerate formats with this; an unsupported one is a valid result. */
+    wined3d_format = wined3dformat_lookup_dxgi_format(format);
     if (format && !wined3d_format)
     {
         WARN("Invalid format %#x.\n", format);
@@ -5307,9 +5313,11 @@ static D3D_FEATURE_LEVEL STDMETHODCALLTYPE d3d11_device_GetFeatureLevel(ID3D11De
 
 static UINT STDMETHODCALLTYPE d3d11_device_GetCreationFlags(ID3D11Device5 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3d_device *device = impl_from_ID3D11Device5(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return device->creation_flags;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d11_device_GetDeviceRemovedReason(ID3D11Device5 *iface)
@@ -7997,14 +8005,15 @@ static void STDMETHODCALLTYPE d3d10_multithread_Leave(ID3D10Multithread *iface)
 
 static BOOL STDMETHODCALLTYPE d3d10_multithread_SetMultithreadProtected(ID3D10Multithread *iface, BOOL enable)
 {
-    FIXME("iface %p, enable %#x stub!\n", iface, enable);
+    TRACE("iface %p, enable %#x.\n", iface, enable);
 
+    /* wined3d always takes its lock, so the device can't be unprotected. */
     return TRUE;
 }
 
 static BOOL STDMETHODCALLTYPE d3d10_multithread_GetMultithreadProtected(ID3D10Multithread *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    TRACE("iface %p.\n", iface);
 
     return TRUE;
 }
@@ -8051,7 +8060,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_video_device_CreateVideoDecoder(ID3D11Vid
     struct d3d_video_decoder *object;
     HRESULT hr;
 
-    FIXME("iface %p, desc %p, config %p, decoder %p, stub!\n", iface, desc, config, decoder);
+    TRACE("iface %p, desc %p, config %p, decoder %p.\n", iface, desc, config, decoder);
 
     if (FAILED(hr = d3d_video_decoder_create(device, desc, config, &object)))
         return hr;

@@ -1650,7 +1650,14 @@ DECL_HANDLER(set_process_info)
 
     if ((process = get_process_from_handle( req->handle, PROCESS_SET_INFORMATION )))
     {
-        if (req->mask & SET_PROCESS_INFO_PRIORITY) process->priority = req->priority;
+        if (req->mask & SET_PROCESS_INFO_PRIORITY)
+        {
+            struct thread *thread;
+
+            process->priority = req->priority;
+            LIST_FOR_EACH_ENTRY( thread, &process->thread_list, struct thread, proc_entry )
+                set_scheduler_priority( thread );
+        }
         if (req->mask & SET_PROCESS_INFO_AFFINITY) set_process_affinity( process, req->affinity );
         if (req->mask & SET_PROCESS_INFO_TOKEN)
         {

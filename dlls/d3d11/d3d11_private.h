@@ -49,6 +49,7 @@ const char *debug_float4(const float *values);
 
 DXGI_FORMAT dxgi_format_from_wined3dformat(enum wined3d_format_id format);
 enum wined3d_format_id wined3dformat_from_dxgi_format(DXGI_FORMAT format);
+enum wined3d_format_id wined3dformat_lookup_dxgi_format(DXGI_FORMAT format);
 void d3d11_primitive_topology_from_wined3d_primitive_type(enum wined3d_primitive_type primitive_type,
         unsigned int patch_vertex_count, D3D11_PRIMITIVE_TOPOLOGY *topology);
 void wined3d_primitive_type_from_d3d11_primitive_topology(D3D11_PRIMITIVE_TOPOLOGY topology,
@@ -580,6 +581,7 @@ struct d3d_device
     LONG refcount;
 
     BOOL d3d11_only;
+    UINT creation_flags;
 
     struct d3d_device_context_state *state;
     struct d3d11_device_context immediate_context;

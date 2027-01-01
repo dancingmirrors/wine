@@ -2321,6 +2321,7 @@ enum wined3d_pci_device
     CARD_NVIDIA_GEFORCE_RTX2080TI   = 0x1e07,
     CARD_NVIDIA_GEFORCE_RTX3070     = 0x249d,
     CARD_NVIDIA_GEFORCE_RTX3080     = 0x2206,
+    CARD_NVIDIA_GEFORCE_RTX5050M    = 0x2d98,
     CARD_NVIDIA_TESLA_T4            = 0x1eb8,
     CARD_NVIDIA_AMPERE_A10          = 0x2236,
 
@@ -2408,6 +2409,7 @@ enum wined3d_pci_device
     CARD_INTEL_HD630_2              = 0x591b,
     CARD_INTEL_UHD630_1             = 0x3e9b,
     CARD_INTEL_UHD630_2             = 0x3e91,
+    CARD_INTEL_RPL_P                = 0xa7ab,
 };
 
 /* The driver names reflect the lowest GPU supported

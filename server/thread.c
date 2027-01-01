@@ -248,6 +248,7 @@ static inline void init_thread_structure( struct thread *thread )
     thread->state           = RUNNING;
     thread->exit_code       = 0;
     thread->priority        = 0;
+    thread->short_slice     = 0;
     thread->suspend         = 0;
     thread->dbg_hidden      = 0;
     thread->desktop_users   = 0;
@@ -1544,6 +1545,7 @@ DECL_HANDLER(init_first_thread)
         process->affinity = current->affinity = get_thread_affinity( current );
     else
         set_thread_affinity( current, current->affinity );
+    set_scheduler_priority( current );
 
     debug_level = max( debug_level, req->debug_level );
 
@@ -1581,6 +1583,7 @@ DECL_HANDLER(init_thread)
     init_thread_context( current );
     generate_debug_event( current, DbgCreateThreadStateChange, &req->entry );
     set_thread_affinity( current, current->affinity );
+    set_scheduler_priority( current );
 
     reply->suspend = (current->suspend || current->process->suspend || current->context != NULL);
 }

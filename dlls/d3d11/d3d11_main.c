@@ -137,6 +137,7 @@ HRESULT WINAPI D3D11CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
         return E_FAIL;
     }
     d3d_device->d3d11_only = TRUE;
+    d3d_device->creation_flags = flags;
 
     return S_OK;
 }
@@ -154,6 +155,7 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
         D3D_FEATURE_LEVEL_9_2,
         D3D_FEATURE_LEVEL_9_1,
     };
+    const UINT creation_flags = flags;
     IDXGIFactory *factory;
     ID3D11Device *device;
     HRESULT hr;
@@ -271,6 +273,9 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
         WARN("Failed to create a device, returning %#lx.\n", hr);
         return hr;
     }
+
+    /* Report the flags the application passed, including any that we dropped above. */
+    impl_from_ID3D11Device(device)->creation_flags = creation_flags;
 
     TRACE("Created ID3D11Device %p.\n", device);
 

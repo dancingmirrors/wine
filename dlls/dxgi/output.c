@@ -599,9 +599,13 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface,
     struct wined3d_output_desc wined3d_desc;
     enum wined3d_display_rotation rotation;
     struct wined3d_display_mode mode;
+    static int once;
     HRESULT hr;
 
-    FIXME("iface %p, desc %p semi-stub!\n", iface, desc);
+    TRACE("iface %p, desc %p.\n", iface, desc);
+
+    if (!once++)
+        FIXME("Not reporting the colour and luminance characteristics of the output.\n");
 
     if (!desc)
         return E_INVALIDARG;

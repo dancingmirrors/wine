@@ -78,7 +78,7 @@ struct pulse_stream
     SIZE_T tmp_buffer_bytes, held_bytes, peek_len, peek_buffer_len, pa_held_bytes;
     BYTE *local_buffer, *tmp_buffer, *peek_buffer;
     void *locked_ptr;
-    BOOL please_quit, just_started, just_underran;
+    BOOL please_quit, just_started, just_underran, data_written;
     pa_usec_t mmdev_period_usec;
 
     INT64 clock_lastpos, clock_written;
@@ -1063,7 +1063,8 @@ static HRESULT pulse_stream_connect(struct pulse_stream *stream, const char *pul
     /* PulseAudio will fill in correct values */
     attr.minreq = attr.fragsize = period_bytes;
     attr.tlength = period_bytes * 3;
-    attr.maxlength = stream->bufsize_frames * pa_frame_size(&stream->ss);
+    /* Leave room for prebuffering an extra period, see pulse_write(). */
+    attr.maxlength = stream->bufsize_frames * pa_frame_size(&stream->ss) + period_bytes;
     attr.prebuf = pa_frame_size(&stream->ss);
     dump_attr(&attr);
 
@@ -1414,7 +1415,16 @@ static void pulse_write(struct pulse_stream *stream)
     BYTE *buf = stream->local_buffer + stream->pa_offs_bytes;
     UINT32 bytes = pa_stream_writable_size(stream->stream);
 
-    if (stream->just_underran)
+    if (!stream->data_written)
+    {
+        /* The server takes a part of the buffer as soon as it starts playing.
+         * Prebuffer an extra period to make up for that. Otherwise, an
+         * application that writes one period at a time never fills the buffer,
+         * and it takes an underrun shortly after the start to do so. */
+        bytes += stream->period_bytes;
+    }
+
+    if (stream->just_underran || !stream->data_written)
     {
         /* prebuffer with silence if needed */
         if(stream->pa_held_bytes < bytes){
@@ -1427,6 +1437,7 @@ static void pulse_write(struct pulse_stream *stream)
         }
 
         stream->just_underran = FALSE;
+        stream->data_written = TRUE;
     }
 
     buf = stream->local_buffer + stream->pa_offs_bytes;
@@ -1683,7 +1694,8 @@ static NTSTATUS pulse_start(void *args)
         return STATUS_SUCCESS;
     }
 
-    pulse_write(stream);
+    if (stream->pa_held_bytes)
+        pulse_write(stream);
 
     if (pa_stream_is_corked(stream->stream))
     {
@@ -1776,6 +1788,7 @@ static NTSTATUS pulse_reset(void *args)
             stream->clock_lastpos = stream->clock_written = 0;
             stream->pa_offs_bytes = stream->lcl_offs_bytes = 0;
             stream->held_bytes = stream->pa_held_bytes = 0;
+            stream->data_written = FALSE;
         }
     }
     else
@@ -1963,7 +1976,8 @@ static NTSTATUS pulse_release_render_buffer(void *args)
     stream->locked = 0;
 
     /* push as much data as we can to pulseaudio too */
-    pulse_write(stream);
+    if (stream->started)
+        pulse_write(stream);
 
     TRACE("Released %u, held %lu\n", params->written_frames, stream->held_bytes / pa_frame_size(&stream->ss));
 
@@ -2523,6 +2537,7 @@ static NTSTATUS pulse_set_sample_rate(void *args)
     stream->clock_lastpos = stream->clock_written = 0;
     stream->pa_offs_bytes = stream->lcl_offs_bytes = 0;
     stream->held_bytes = stream->pa_held_bytes = 0;
+    stream->data_written = FALSE;
     stream->period_bytes = pa_frame_size(&new_ss) * muldiv(stream->mmdev_period_usec, new_ss.rate, 1000000);
     stream->ss = new_ss;
 

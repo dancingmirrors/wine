@@ -5088,6 +5088,8 @@ HRESULT CDECL wined3d_device_reset(struct wined3d_device *device,
 
     if (swapchain_desc->swap_effect != WINED3D_SWAP_EFFECT_DISCARD
             && swapchain_desc->swap_effect != WINED3D_SWAP_EFFECT_SEQUENTIAL
+            && swapchain_desc->swap_effect != WINED3D_SWAP_EFFECT_FLIP_DISCARD
+            && swapchain_desc->swap_effect != WINED3D_SWAP_EFFECT_FLIP_SEQUENTIAL
             && swapchain_desc->swap_effect != WINED3D_SWAP_EFFECT_COPY)
         FIXME("Unimplemented swap effect %#x.\n", swapchain_desc->swap_effect);
 

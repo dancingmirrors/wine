@@ -2537,6 +2537,25 @@ static void output_srcdir_symlink( struct makefile *make, const char *obj )
 
 
 /*******************************************************************
+ *         output_setcap_command
+ *
+ * Try to give an installed program a file capability. It's optional, so failing is fine.
+ * With DESTDIR, it's up to the package to do that when it gets installed for real.
+ * If the capability isn't available, e.g. in a container, the program can't be started
+ * at all, so take it away again in that case.
+ * Use "make install SETCAP=false" to not even try.
+ */
+static void output_setcap_command( const char *dest, const char *caps )
+{
+    const char *setcap = "$${SETCAP:-setcap}";
+
+    output( "\t@test -n \"$(DESTDIR)\" || ! %s %s %s 2>/dev/null || "
+            "{ %s --version >/dev/null 2>&1 && echo \"%s %s %s\"; } || %s -r %s\n",
+            setcap, caps, dest, dest, setcap, caps, dest, setcap, dest );
+}
+
+
+/*******************************************************************
  *         output_install_commands
  */
 static void output_install_commands( struct makefile *make, struct strarray files )
@@ -2571,6 +2590,8 @@ static void output_install_commands( struct makefile *make, struct strarray file
         case 'p':  /* program file */
             output( "\tSTRIPPROG=\"$(STRIP)\" %s $(INSTALL_PROGRAM_FLAGS) %s %s\n",
                     install_sh, obj_dir_path( make, file ), dest );
+            /* allows raising thread priorities, see init_niceness() in the server */
+            if (!strcmp( file, "wineserver" )) output_setcap_command( dest, "cap_sys_nice+ep" );
             break;
         case 's':  /* script */
             output( "\t%s $(INSTALL_SCRIPT_FLAGS) %s %s\n",

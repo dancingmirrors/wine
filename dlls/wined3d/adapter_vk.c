@@ -2286,8 +2286,13 @@ static bool adapter_vk_init_driver_info(struct wined3d_adapter_vk *adapter_vk,
 
     if (!gpu_description)
     {
-        FIXME("Failed to retrieve GPU description for device %s %04x:%04x.\n",
-                debugstr_a(properties->deviceName), properties->vendorID, properties->deviceID);
+        /* Software implementations have no PCI ID that we could look up. */
+        if (properties->deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+            WARN("Using a generic GPU description for software device %s %04x:%04x.\n",
+                    debugstr_a(properties->deviceName), properties->vendorID, properties->deviceID);
+        else
+            FIXME("Failed to retrieve GPU description for device %s %04x:%04x.\n",
+                    debugstr_a(properties->deviceName), properties->vendorID, properties->deviceID);
 
         description.vendor = properties->vendorID;
         description.device = properties->deviceID;

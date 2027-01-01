@@ -22,6 +22,161 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(appx);
 
+/* Packages can't be installed, so there is only ever an empty collection of them. It has no state
+ * and is never freed. */
+
+static HRESULT empty_collection_QueryInterface( IUnknown *iface, REFIID iface_iid, REFIID iid, void **out )
+{
+    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+
+    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+        IsEqualGUID( iid, &IID_IInspectable ) ||
+        IsEqualGUID( iid, &IID_IAgileObject ) ||
+        IsEqualGUID( iid, iface_iid ))
+    {
+        *out = iface;
+        return S_OK;
+    }
+
+    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static HRESULT WINAPI empty_iterator_QueryInterface( IIterator_Package *iface, REFIID iid, void **out )
+{
+    return empty_collection_QueryInterface( (IUnknown *)iface, &IID_IIterator_Package, iid, out );
+}
+
+static ULONG WINAPI empty_iterator_AddRef( IIterator_Package *iface )
+{
+    return 2;
+}
+
+static ULONG WINAPI empty_iterator_Release( IIterator_Package *iface )
+{
+    return 1;
+}
+
+static HRESULT WINAPI empty_iterator_GetIids( IIterator_Package *iface, ULONG *iid_count, IID **iids )
+{
+    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI empty_iterator_GetRuntimeClassName( IIterator_Package *iface, HSTRING *class_name )
+{
+    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI empty_iterator_GetTrustLevel( IIterator_Package *iface, TrustLevel *trust_level )
+{
+    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI empty_iterator_get_Current( IIterator_Package *iface, IPackage **value )
+{
+    TRACE( "iface %p, value %p.\n", iface, value );
+    *value = NULL;
+    return E_BOUNDS;
+}
+
+static HRESULT WINAPI empty_iterator_get_HasCurrent( IIterator_Package *iface, boolean *value )
+{
+    TRACE( "iface %p, value %p.\n", iface, value );
+    *value = FALSE;
+    return S_OK;
+}
+
+static HRESULT WINAPI empty_iterator_MoveNext( IIterator_Package *iface, boolean *value )
+{
+    TRACE( "iface %p, value %p.\n", iface, value );
+    *value = FALSE;
+    return S_OK;
+}
+
+static HRESULT WINAPI empty_iterator_GetMany( IIterator_Package *iface, UINT32 items_size, IPackage **items, UINT *count )
+{
+    TRACE( "iface %p, items_size %u, items %p, count %p.\n", iface, items_size, items, count );
+    *count = 0;
+    return S_OK;
+}
+
+static const struct IIterator_PackageVtbl empty_iterator_vtbl =
+{
+    empty_iterator_QueryInterface,
+    empty_iterator_AddRef,
+    empty_iterator_Release,
+    /* IInspectable methods */
+    empty_iterator_GetIids,
+    empty_iterator_GetRuntimeClassName,
+    empty_iterator_GetTrustLevel,
+    /* IIterator<Package> methods */
+    empty_iterator_get_Current,
+    empty_iterator_get_HasCurrent,
+    empty_iterator_MoveNext,
+    empty_iterator_GetMany,
+};
+
+static IIterator_Package empty_iterator = {&empty_iterator_vtbl};
+
+static HRESULT WINAPI empty_iterable_QueryInterface( IIterable_Package *iface, REFIID iid, void **out )
+{
+    return empty_collection_QueryInterface( (IUnknown *)iface, &IID_IIterable_Package, iid, out );
+}
+
+static ULONG WINAPI empty_iterable_AddRef( IIterable_Package *iface )
+{
+    return 2;
+}
+
+static ULONG WINAPI empty_iterable_Release( IIterable_Package *iface )
+{
+    return 1;
+}
+
+static HRESULT WINAPI empty_iterable_GetIids( IIterable_Package *iface, ULONG *iid_count, IID **iids )
+{
+    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI empty_iterable_GetRuntimeClassName( IIterable_Package *iface, HSTRING *class_name )
+{
+    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI empty_iterable_GetTrustLevel( IIterable_Package *iface, TrustLevel *trust_level )
+{
+    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI empty_iterable_First( IIterable_Package *iface, IIterator_Package **value )
+{
+    TRACE( "iface %p, value %p.\n", iface, value );
+    *value = &empty_iterator;
+    return S_OK;
+}
+
+static const struct IIterable_PackageVtbl empty_iterable_vtbl =
+{
+    empty_iterable_QueryInterface,
+    empty_iterable_AddRef,
+    empty_iterable_Release,
+    /* IInspectable methods */
+    empty_iterable_GetIids,
+    empty_iterable_GetRuntimeClassName,
+    empty_iterable_GetTrustLevel,
+    /* IIterable<Package> methods */
+    empty_iterable_First,
+};
+
+static IIterable_Package empty_iterable = {&empty_iterable_vtbl};
+
 struct package_manager
 {
     IPackageManager IPackageManager_iface;
@@ -136,14 +291,18 @@ static HRESULT WINAPI package_manager_RegisterPackageAsync( IPackageManager *ifa
 
 static HRESULT WINAPI package_manager_FindPackages( IPackageManager *iface, IIterable_Package **packages )
 {
-    FIXME( "iface %p, packages %p stub!\n", iface, packages );
-    return E_NOTIMPL;
+    TRACE( "iface %p, packages %p.\n", iface, packages );
+
+    *packages = &empty_iterable;
+    return S_OK;
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByUserSecurityId( IPackageManager *iface, HSTRING sid, IIterable_Package **packages )
 {
-    FIXME( "iface %p, sid %s, packages %p stub!\n", iface, debugstr_hstring(sid), packages );
-    return E_NOTIMPL;
+    TRACE( "iface %p, sid %s, packages %p.\n", iface, debugstr_hstring(sid), packages );
+
+    *packages = &empty_iterable;
+    return S_OK;
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByNamePublisher( IPackageManager *iface, HSTRING name, HSTRING publisher, IIterable_Package **packages )
